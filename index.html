@@ -2330,7 +2330,7 @@ function buildRoute(){
 
 // ── TODAY (Today View, default startup) ──
 function jobsFor(dateKey){
-  return (schedule[dateKey]||[]).map((e,idx)=>({...e,idx,client:getClientById(e.clientId)}))
+  return (schedule[dateKey]||[]).map((e,idx)=>({...e,idx,dateKey,client:getClientById(e.clientId)}))
     .filter(j=>j.client && !j.client.deleted);
 }
 function statusBadge(st){
@@ -2355,7 +2355,7 @@ function renderToday(){
       <div class="wav ${c.avc}">${c.av}</div>
       <div class="wi-inf">
         <div class="wi-name${cpPlusCls(c)}">${esc(c.n)}${cpPlusTag(c)}</div>
-        <div class="wi-det">${c.service}${c.address?(' · '+c.address):''}</div>
+        <div class="wi-det">${cpJobSvc(j,c)}${c.address?(' · '+c.address):''}</div>
         ${j.notes?`<div class="jcard-notes" style="margin-top:5px">📝 ${j.notes}</div>`:''}
         ${j.assignLabel?`<div style="font-size:10px;color:var(--c6);margin-top:4px;font-weight:700">${j.assignLabel}</div>`:''}
         <a class="nav-btn" href="javascript:void(0)" onclick="event.stopPropagation();goNavigate(${c.lat},${c.lng})">
@@ -2476,7 +2476,7 @@ function showClientHistory(clientId){
         <div class="hist-dot ${v.status==='done'?'hist-done':'hist-pend'}"></div>
         <div class="hist-info">
           <div class="hist-date">${dateStr} ${v.time?'· '+v.time:''}</div>
-          <div class="hist-svc">${cl.service} · <span style="color:${v.status==='done'?'var(--green)':'var(--text3)'}">${stLabel}</span></div>
+          <div class="hist-svc">${cpJobSvc(v,cl)} · <span style="color:${v.status==='done'?'var(--green)':'var(--text3)'}">${stLabel}</span></div>
           ${(v.acidoLitros!=null||v.duracionMin!=null||v.dificultad)?'<div class="hist-notes">🧪 '+[v.acidoLitros!=null?v.acidoLitros+' L':'',v.duracionMin!=null?'⏱ '+fmtHs(v.duracionMin):'',v.dificultad?(DIF_ICON[v.dificultad]||'')+' '+(DIF_LABEL[v.dificultad]||v.dificultad):''].filter(Boolean).join(' · ')+'</div>':''}
           ${v.notes?'<div class="hist-notes">📝 '+v.notes+'</div>':''}
         </div>
@@ -3062,7 +3062,7 @@ function renderRoute(){
   let cumKm=0, prevP=basePt;
   listEl.innerHTML=jobs.map((j,i)=>{
     const cl=j.client;
-    const isLimpieza=/limpieza/i.test(cl.service);
+    const isLimpieza=/limpieza/i.test(cpJobSvc(j,cl));
     let distTxt='';
     if(validCoord(cl.lat,cl.lng)){
       const d=haversineKm(prevP,[cl.lat,cl.lng]);
@@ -3083,7 +3083,7 @@ function renderRoute(){
         <div class="rn${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)} ${!validCoord(cl.lat,cl.lng)?'<span style="color:var(--amber);font-size:9px">⚠ Sin GPS</span>':''}</div>
         <div class="ra">${esc(cl.address||cl.zone)}${j.time?' · '+j.time:''}</div>
         <div class="rtags">
-          <span class="tag ${isLimpieza?'tl':'tm'}">${cl.service}</span>
+          <span class="tag ${isLimpieza?'tl':'tm'}">${cpJobSvc(j,cl)}</span>
           <span class="rkm">↔ ${distTxt}</span>
           ${statusBadge(j.status)}
         </div>
@@ -3181,7 +3181,7 @@ function generarRecorrido(quiet){
         <div class="rs-num">${i+1}</div>
         <div class="rs-info">
           <div class="rs-name${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)}</div>
-          <div class="rs-detail">${cl.address||cl.zone} · ${j.time||'sin hora'} · ${cl.service}</div>
+          <div class="rs-detail">${cl.address||cl.zone} · ${j.time||'sin hora'} · ${cpJobSvc(j,cl)}</div>
         </div>
         <div class="rs-dist">
           <div>${distTxt}</div>
@@ -3422,7 +3422,7 @@ function renderAgendaListPaint(key){
         <div>
           <div class="jcard-time">${j.time||'--:--'} ${j.status==='done'?'✓':''}</div>
           <div class="jcard-name${cpPlusCls(c)}">${esc(c.n)}${cpPlusTag(c)}</div>
-          <div class="jcard-svc">${c.service} · <span style="color:var(--green);font-weight:700">$${((j.price??c.price)/1000).toFixed(0)}K</span></div>
+          <div class="jcard-svc">${cpJobSvc(j,c)} · <span style="color:var(--green);font-weight:700">$${((j.price??c.price)/1000).toFixed(0)}K</span></div>
           ${c.address?`<div class="jcard-addr">📍 ${c.address}</div>`:''}
           ${j.notes?`<div class="jcard-notes">📝 ${j.notes}</div>`:''}
           ${j.assignLabel?`<div style="font-size:10px;color:var(--c6);margin-top:3px;font-weight:700">${j.assignLabel}</div>`:''}
@@ -4446,8 +4446,16 @@ const infPct=(a,b)=>b>0?Math.round(a/b*100):0;
 let _primCache=null;
 function cpEsPrimeraVisita(e){
   if(!_primCache){ _primCache={}; Object.keys(schedule).sort().forEach(k=>(schedule[k]||[]).forEach(j=>{ if(_primCache[j.clientId]==null) _primCache[j.clientId]=k; })); }
-  const k=Object.keys(schedule).find(d=>(schedule[d]||[]).includes(e));
+  const same=x=>x===e||(e.supabase_id&&x.supabase_id===e.supabase_id)||(e._lid!=null&&x._lid===e._lid);   // las listas trabajan con copias de la visita
+  const k=e.dateKey||Object.keys(schedule).find(d=>(schedule[d]||[]).some(same));
   return k!=null&&_primCache[e.clientId]===k;
+}
+// nombre del servicio de ESTA visita (no el que el cliente tiene cargado hoy)
+function cpJobSvc(j,cl){
+  if(!j||!cl) return (cl&&cl.service)||'';
+  if(j.tipo==='puntual') return cl.service||'Visita puntual';
+  const t=infTipo(j,cl);
+  return ({limpieza:'Limpieza profunda',mant:'Mantenimiento',filtro:'Filtrado',bomba:'Bomba'})[t]||cl.service||'';
 }
 function infTipo(e,cl){
   const t=e.cierre&&e.cierre.tipo; if(t) return t;
@@ -4701,7 +4709,7 @@ function renderFinanzas(){
     (schedule[k]||[]).filter(e=>e.status==='done').forEach(e=>{
       const cl = getClientById(e.clientId);
       if(!cl||cl.deleted) return;
-      const svc = cl.service || 'Sin categoría';
+      const svc = cpJobSvc(e,cl) || 'Sin categoría';
       if(!bySvc[svc]) bySvc[svc] = {count:0,total:0};
       bySvc[svc].count++;
       bySvc[svc].total += jobIncome(e,cl);
@@ -6766,7 +6774,7 @@ function renderEmpleadoView(){
     let html='<div class="emp-job-card '+(j.status==='done'?'done':'')+'">';
     html+='<span class="emp-job-status '+stC+'">'+stL+'</span>';
     html+='<div class="emp-job-client">'+cl.n+'</div>';
-    html+='<div class="emp-job-svc">'+cl.service+(j.time?' · '+j.time:'')+'</div>';
+    html+='<div class="emp-job-svc">'+cpJobSvc(j,cl)+(j.time?' · '+j.time:'')+'</div>';
     if(cl.address) html+='<div class="emp-job-addr">📍 '+cl.address+'</div>';
     if(j.notes) html+='<div style="font-size:11px;color:var(--c5);margin-bottom:8px;font-style:italic">📝 '+j.notes+'</div>';
     if(j.assignLabel) html+='<div style="font-size:10px;color:var(--c6);margin-bottom:6px;font-weight:700">'+j.assignLabel+'</div>';
@@ -7045,7 +7053,7 @@ function exportAgendaWhatsApp(){
     const cl=j.client;
     msg+=(i+1)+'. *'+cl.n+'*\n';
     if(j.time) msg+='🕐 '+j.time+'\n';
-    msg+='🔧 '+cl.service+'\n';
+    msg+='🔧 '+cpJobSvc(j,cl)+'\n';
     if(cl.address) msg+='📍 '+cl.address+'\n';
     if(j.notes) msg+='📝 '+j.notes+'\n';
     if(validCoord(cl.lat,cl.lng)) msg+='🗺 https://maps.google.com/?q='+cl.lat+','+cl.lng+'\n';
