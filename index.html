@@ -361,6 +361,9 @@ html,body{height:100%;overflow:hidden;background:#001D39;color:var(--text);font-
   white-space:nowrap;box-shadow:0 4px 20px rgba(123,189,232,.35);
 }
 #toast.show{opacity:1}
+#cp-snack{position:fixed;left:50%;bottom:max(84px,calc(74px + env(safe-area-inset-bottom)));transform:translateX(-50%) translateY(20px);display:flex;align-items:center;gap:14px;background:#1c2b3a;color:#fff;font-size:13px;font-weight:700;padding:11px 16px;border-radius:14px;z-index:3100;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;box-shadow:0 6px 24px rgba(0,0,0,.35);max-width:92vw}
+#cp-snack.show{opacity:1;transform:translateX(-50%);pointer-events:auto}
+#cp-snack b{color:#7BBDE8;font-weight:900;cursor:pointer;padding:4px 6px}
 
 .nodata{text-align:center;padding:36px 16px;color:var(--text3);font-size:13px}
 /* ── CALENDAR (Agenda page) ── */
@@ -2378,22 +2381,34 @@ function renderToday(){
     </div>`;
   }).join('');
 }
-function toggleWork(dateKey,idx){
-  const e=schedule[dateKey][idx];
-  // Antes esto ciclaba pendiente → en curso → completado (3 toques para
-  // completar en 2 pasos). "En curso" no se podía asignar desde ningún
-  // otro lado y generaba confusión ("toco y no se completa"). Ahora es
-  // directo: un toque completa, otro toque deshace — igual que en la
-  // vista de empleados (empToggleDone).
-  e.status = e.status==='done' ? 'pend' : 'done';
-  renderToday();
-  if(document.getElementById('pg-agenda').classList.contains('on')) renderAgendaListPaint(selectedDate);
-  // El calendario desplegable de Inicio (cal-inline) usa la misma lista
-  // de agenda (dash-agenda-list) para el día elegido — antes no se
-  // refrescaba acá, así que tocar una tarea de otro día para completarla
-  // no se reflejaba hasta salir y volver a entrar.
-  if(document.getElementById('cal-inline')?.classList.contains('open') && selectedDate) renderAgendaListPaint(selectedDate);
-  if(document.getElementById('pg-ruta')?.classList.contains('on')) renderRoute();
+// Completar una visita: UN toque y queda completada. Tocar de nuevo una ya completada NO la deshace
+// (antes cada toque alternaba y, si la pantalla tardaba, tocar dos veces la dejaba pendiente).
+// Para deshacer hay un aviso con botón "Deshacer".
+let _snackT=null;
+function cpSnack(msg,label,fn){
+  let el=document.getElementById('cp-snack');
+  if(!el){ el=document.createElement('div'); el.id='cp-snack'; document.body.appendChild(el); }
+  el.innerHTML='<span></span>'+(label?'<b></b>':'');
+  el.firstChild.textContent=msg;
+  if(label){ const b=el.querySelector('b'); b.textContent=label; b.onclick=()=>{ el.classList.remove('show'); clearTimeout(_snackT); fn&&fn(); }; }
+  el.classList.add('show'); clearTimeout(_snackT); _snackT=setTimeout(()=>el.classList.remove('show'),5000);
+}
+let _repaintT=null;
+function cpRepaintJobs(dateKey){
+  // los repintados pesados se juntan: tocar varias tareas seguidas no reconstruye la lista entre toque y toque
+  clearTimeout(_repaintT);
+  _repaintT=setTimeout(()=>{
+    renderToday();
+    if(document.getElementById('pg-agenda').classList.contains('on')) renderAgendaListPaint(selectedDate);
+    if(document.getElementById('cal-inline')?.classList.contains('open') && selectedDate) renderAgendaListPaint(selectedDate);
+    if(document.getElementById('pg-ruta')?.classList.contains('on')) renderRoute();
+    if(currentUser?.rol==='empleado'&&typeof renderEmpleadoView==='function') renderEmpleadoView();
+  },180);
+}
+function cpSetStatus(e,dateKey,status){
+  if(!e||e.status===status) return;
+  e.status=status;
+  const idx=(schedule[dateKey]||[]).indexOf(e);
   if(e.supabase_id){
     sb.from('trabajos').update({status:e.status}).eq('id',e.supabase_id)
       .then(({error})=>{ if(error) queueSync('job_status',{dateKey,idx,supabaseId:e.supabase_id,status:e.status}); })
@@ -2402,6 +2417,22 @@ function toggleWork(dateKey,idx){
     queueSync('job_status',{dateKey,idx,status:e.status});
   }
   dbSave();
+  cpRepaintJobs(dateKey);
+}
+function toggleWork(dateKey,idx){
+  const e=(schedule[dateKey]||[])[idx]; if(!e) return;
+  const cl=getClientById(e.clientId), nombre=cl?cl.n:'Visita';
+  if(e.status==='done'){
+    cpSnack('Ya está completada · '+nombre,'Deshacer',()=>{ cpSetStatus(e,dateKey,'pend'); toast('↩ '+nombre+' vuelve a pendiente'); });
+    return;
+  }
+  // respuesta inmediata en la tarjeta tocada, antes de repintar la lista
+  try{
+    const ev=window.event, card=ev&&ev.currentTarget;
+    if(card&&card.classList){ card.classList.add('jdone'); const d=card.querySelector('.wdot'); if(d){ d.classList.remove('dpend','dnow'); d.classList.add('ddone'); } }
+  }catch(err){}
+  cpSetStatus(e,dateKey,'done');
+  cpSnack('✓ '+nombre+' completada','Deshacer',()=>{ cpSetStatus(e,dateKey,'pend'); toast('↩ '+nombre+' vuelve a pendiente'); });
 }
 
 // ── CLIENTS ──
@@ -3075,7 +3106,7 @@ function renderRoute(){
     }
     const distFromBase=validCoord(cl.lat,cl.lng)?haversineKm(basePt,[cl.lat,cl.lng]).toFixed(1)+' km base':'–';
     return `
-    <div class="rstop" style="cursor:pointer" onclick="toggleWork('${routeDate}',${j.idx})" title="Tocar para cambiar el estado (pendiente → en curso → completado)">
+    <div class="rstop" style="cursor:pointer" onclick="toggleWork('${routeDate}',${j.idx})" title="Tocar para marcar como completada">
       <div class="rconn"></div>
       <div class="drag-h" title="Mantené y arrastrá para reordenar">⋮⋮</div>
       <div class="rnum ${j.status==='done'?'rdone':''}">${j.status==='done'?'✓':i+1}</div>
@@ -6790,21 +6821,7 @@ function renderEmpleadoView(){
 }
 
 
-async function empToggleDone(dateKey,idx){
-  const e=schedule[dateKey][idx]; e.status=e.status==='done'?'pend':'done';
-  renderEmpleadoView(); renderToday();
-  if(e.supabase_id){
-    try{
-      const {error} = await sb.from('trabajos').update({status:e.status}).eq('id',e.supabase_id);
-      if(error) queueSync('job_status',{dateKey,idx,supabaseId:e.supabase_id,status:e.status});
-    }catch(err){
-      queueSync('job_status',{dateKey,idx,supabaseId:e.supabase_id,status:e.status});
-    }
-  } else {
-    queueSync('job_status',{dateKey,idx,status:e.status});
-  }
-  dbSave(); // siempre se guarda localmente, haya o no conexión
-}
+async function empToggleDone(dateKey,idx){ toggleWork(dateKey,idx); }
 
 
 // ── NOTIFICACIONES PUSH (Web Notifications API) ──
