@@ -4443,16 +4443,27 @@ const infF=n=>'$'+Math.round(n).toLocaleString('es-AR');
 const infN=(v,d=1)=>(Math.round(v*Math.pow(10,d))/Math.pow(10,d)).toLocaleString('es-AR');
 const infPct=(a,b)=>b>0?Math.round(a/b*100):0;
 
+let _primCache=null;
+function cpEsPrimeraVisita(e){
+  if(!_primCache){ _primCache={}; Object.keys(schedule).sort().forEach(k=>(schedule[k]||[]).forEach(j=>{ if(_primCache[j.clientId]==null) _primCache[j.clientId]=k; })); }
+  const k=Object.keys(schedule).find(d=>(schedule[d]||[]).includes(e));
+  return k!=null&&_primCache[e.clientId]===k;
+}
 function infTipo(e,cl){
   const t=e.cierre&&e.cierre.tipo; if(t) return t;
   // la visita misma sabe qué es (mantenimiento / limpieza); lo del cliente solo se usa en visitas viejas sin tipo
   if(e.tipo==='mantenimiento') return 'mant';
   if(e.tipo==='limpieza') return 'limpieza';
   const s=cl.service||'';
-  const conMant=/mant/i.test(s)||(cl.servicios||[]).some(x=>/mant/i.test(x));
-  const conLimp=/limp/i.test(s)||(cl.servicios||[]).some(x=>/limpieza/i.test(x));
-  if(conMant&&conLimp) return cpJobTipo(e)==='limpieza'?'limpieza':'mant';   // cliente con limpieza inicial + mantenimiento: se decide por la visita
-  if(/limpieza/i.test(s)) return 'limpieza';
+  // Visita vieja sin tipo: se decide por la VISITA, no por el servicio que el cliente tiene cargado hoy
+  // (ese servicio se pisaba con el último trabajo y hacía que mantenimientos contaran como limpieza y viceversa):
+  //  · limpieza si trabajó 2 h o más, o si el cliente figura con limpieza y es su PRIMERA visita (limpieza de inicio)
+  const mm=x=>{ if(!x) return null; const [a,b]=String(x).split(':').map(Number); return a*60+(b||0); };
+  const a0=mm(e.time), b0=mm(e.endTime), span=(a0!=null&&b0!=null&&b0>a0)?b0-a0:0;
+  if((e.duracionMin!=null&&e.duracionMin>=120)||span>=180) return 'limpieza';
+  const figuraLimp=/limp/i.test(s)||(cl.servicios||[]).some(x=>/limpieza/i.test(x));
+  if(figuraLimp&&cpEsPrimeraVisita(e)) return 'limpieza';
+  if(!/filtr|bomba/i.test(s)) return 'mant';
   if(/filtr/i.test(s)) return 'filtro';
   if(/bomba/i.test(s)) return 'bomba';
   return 'mant';
@@ -4623,6 +4634,7 @@ function informeInit(){
 }
 
 function renderFinanzas(){
+  _primCache=null;   // se recalcula cuál es la primera visita de cada cliente
   if(!document.getElementById('pg-finanzas').classList.contains('on')) return;
 
   const { from, to, label } = getFilterRange(finFilter);
