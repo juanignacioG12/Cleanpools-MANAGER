@@ -912,6 +912,8 @@ html[data-theme="light"] .logo-real path[fill="#3884c3"]{
   #fin-period-lbl{padding-left:0!important}
   .page > div[style*="padding:8px 16px"]{padding-left:0!important;padding-right:0!important}
   .fin-reset-btn{margin-left:0!important;margin-right:0!important}
+  #fin-mant .fin-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  #fin-mant .fin-kpi-val{font-size:20px}
   #fin-limpieza .fin-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   #fin-limpieza .fin-kpi-val{font-size:20px}
   .metrics,.fin-kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
@@ -1544,6 +1546,10 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
       <div class="dsec">
       <div class="slabel">🧪 Reporte de Limpieza total</div>
       <div class="card" id="fin-limpieza" style="padding:12px 16px"></div>
+      </div>
+      <div class="dsec">
+      <div class="slabel">🛠 Reporte de Mantenimientos (horas de salida a regreso)</div>
+      <div class="card" id="fin-mant" style="padding:12px 16px"></div>
       </div>
       </div><!-- /dgrid -->
 
@@ -4281,8 +4287,7 @@ function renderReporteLimpieza(from,to){
       if(e.status!=='done') return;
       const cl=getClientById(e.clientId);
       if(!cl||cl.deleted) return;
-      const esLimp=/limpieza/i.test(cl.service||'')||(cl.servicios||[]).some(x=>/limpieza/i.test(x));
-      if(!esLimp) return;
+      if(infTipo(e,cl)!=='limpieza') return;   // los mantenimientos NO entran: solo limpiezas (de inicio)
       rows.push({k,idx,cl,e});
     });
   });
@@ -4318,6 +4323,51 @@ function renderReporteLimpieza(from,to){
     <div class="mlabel" style="margin:10px 0 0">Detalle por limpieza</div>
     ${list}`;
 }
+// ── Mantenimientos: las horas son de SALIDA a REGRESO (no 30 min por visita) ──
+// Salida = primera visita menos el viaje desde la base; regreso = última visita más el viaje de vuelta a la base.
+// Solo cuentan los mantenimientos hechos: una limpieza que quedó haciendo tu compañero no suma horas.
+function mantDayStats(from,to){
+  const m=x=>{ if(!x) return null; const [a,b]=String(x).split(':').map(Number); return a*60+(b||0); };
+  const bl=(typeof baseLocation!=='undefined'&&baseLocation&&validCoord(baseLocation.lat,baseLocation.lng))?[baseLocation.lat,baseLocation.lng]:null;
+  const out=[];
+  Object.keys(schedule).filter(k=>k>=from&&k<=to).sort().forEach(k=>{
+    const vs=[];
+    (schedule[k]||[]).forEach(e=>{
+      if(e.status!=='done'||!e.time) return;
+      const cl=getClientById(e.clientId); if(!cl||cl.deleted) return;
+      if(infTipo(e,cl)!=='mant') return;
+      const s=m(e.time); let f=m(e.endTime); if(f==null||f<=s) f=s+30;   // fin inválido (p. ej. quedó en 10:00): se toma 30 min
+      vs.push({s,f,cl});
+    });
+    if(!vs.length) return;
+    vs.sort((a,b)=>a.s-b.s);
+    const first=vs[0], last=vs.reduce((a,b)=>b.f>a.f?b:a);
+    const tin=(first.cl&&bl&&validCoord(first.cl.lat,first.cl.lng)&&window.cpTravelMin)?cpTravelMin(bl,[first.cl.lat,first.cl.lng]):0;
+    const tout=(last.cl&&bl&&validCoord(last.cl.lat,last.cl.lng)&&window.cpTravelMin)?cpTravelMin([last.cl.lat,last.cl.lng],bl):0;
+    const salida=first.s-tin, regreso=last.f+tout;
+    out.push({k,n:vs.length,salida,regreso,min:regreso-salida,conBase:!!bl});
+  });
+  return out;
+}
+function renderReporteMant(from,to){
+  const box=document.getElementById('fin-mant'); if(!box) return;
+  const days=mantDayStats(from,to);
+  if(!days.length){ box.innerHTML='<div class="nodata" style="padding:8px 0">Sin mantenimientos completados en este período</div>'; return; }
+  const fmt=x=>{ x=((x%1440)+1440)%1440; return String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0'); };
+  const tot=days.reduce((a,d)=>a+d.min,0), vis=days.reduce((a,d)=>a+d.n,0);
+  const kpi=(l,v,sub)=>`<div class="fin-kpi"><div class="fin-kpi-label">${l}</div><div class="fin-kpi-val" style="color:var(--c6)">${v}</div><div class="fin-kpi-sub">${sub}</div></div>`;
+  const list=[...days].reverse().map(d=>`<div class="fr"><div><div class="fc">${d.k}</div><div class="fd">${d.n} visita${d.n>1?'s':''} · ${fmt(d.salida)} → ${fmt(d.regreso)}</div></div><div class="fd" style="text-align:right;color:var(--c6)">⏱ ${fmtHs(d.min)}</div></div>`).join('');
+  box.innerHTML=`
+    <div class="fin-kpis" style="padding:0;margin-bottom:10px">
+      ${kpi('Mantenimientos',vis,days.length+' día'+(days.length>1?'s':''))}
+      ${kpi('Horas totales',fmtHs(tot),'de salida a regreso')}
+      ${kpi('Promedio por visita',fmtHs(tot/vis),'incluye traslados')}
+      ${kpi('Promedio por día',fmtHs(tot/days.length),vis?(Math.round(vis/days.length*10)/10).toLocaleString('es-AR')+' visitas/día':'')}
+    </div>
+    ${days.some(d=>!d.conBase)?'<div class="fd" style="margin-bottom:6px">⚠ Sin tu base definida: las horas van de la primera a la última visita (no incluyen el viaje de ida y vuelta).</div>':''}
+    <div class="mlabel" style="margin:10px 0 0">Detalle por día</div>
+    ${list}`;
+}
 function reporteEditarLimpieza(dateKey,idx){
   asCtx={dateKey,idx,fromReport:true};
   asEditDetalleLimpieza();
@@ -4341,7 +4391,13 @@ const infPct=(a,b)=>b>0?Math.round(a/b*100):0;
 
 function infTipo(e,cl){
   const t=e.cierre&&e.cierre.tipo; if(t) return t;
+  // la visita misma sabe qué es (mantenimiento / limpieza); lo del cliente solo se usa en visitas viejas sin tipo
+  if(e.tipo==='mantenimiento') return 'mant';
+  if(e.tipo==='limpieza') return 'limpieza';
   const s=cl.service||'';
+  const conMant=/mant/i.test(s)||(cl.servicios||[]).some(x=>/mant/i.test(x));
+  const conLimp=/limp/i.test(s)||(cl.servicios||[]).some(x=>/limpieza/i.test(x));
+  if(conMant&&conLimp) return cpJobTipo(e)==='limpieza'?'limpieza':'mant';   // cliente con limpieza inicial + mantenimiento: se decide por la visita
   if(/limpieza/i.test(s)) return 'limpieza';
   if(/filtr/i.test(s)) return 'filtro';
   if(/bomba/i.test(s)) return 'bomba';
@@ -4353,6 +4409,7 @@ function infMatLabel(p){
 }
 function infRows(from,to){
   const rows=[];
+  const mDia={}; (mantDayStats(from,to)||[]).forEach(d=>{ mDia[d.k]=d; });
   Object.keys(schedule).filter(k=>k>=from&&k<=to).sort().forEach(k=>{
     (schedule[k]||[]).forEach((e,idx)=>{
       if(e.status!=='done') return;
@@ -4370,7 +4427,7 @@ function infRows(from,to){
       const p=cl.pileta||{};
       const m2=(+p.largo>0&&+p.ancho>0)?(+p.largo)*(+p.ancho):null;
       rows.push({k,idx,cl,e,tipo,price,venta,extra,cobro,ac,acidoCosto,mo,gastos,costoProd,iva,costo,margen,
-        pct:cobro>0?margen/cobro*100:0,horas:(e.duracionMin!=null)?e.duracionMin/60:null,m2,mat:infMatLabel(p),matBase:p.material||null,pintada:!!p.pintada});
+        pct:cobro>0?margen/cobro*100:0,horas:(tipo==='mant'&&mDia[k])?mDia[k].min/mDia[k].n/60:((e.duracionMin!=null)?e.duracionMin/60:null),m2,mat:infMatLabel(p),matBase:p.material||null,pintada:!!p.pintada});
     });
   });
   return rows;
@@ -4603,6 +4660,7 @@ function renderFinanzas(){
   }
 
   renderReporteLimpieza(from,to);
+  renderReporteMant(from,to);
 
   // Lista de transacciones del período
   const transEl = document.getElementById('fin-trans-list');
