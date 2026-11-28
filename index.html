@@ -1548,6 +1548,10 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
       <div class="card" id="fin-limpieza" style="padding:12px 16px"></div>
       </div>
       <div class="dsec">
+      <div class="slabel">🔎 Control de limpiezas (qué cuenta y qué falta)</div>
+      <div class="card" id="fin-control" style="padding:12px 16px"></div>
+      </div>
+      <div class="dsec">
       <div class="slabel">🛠 Reporte de Mantenimientos (horas de salida a regreso)</div>
       <div class="card" id="fin-mant" style="padding:12px 16px"></div>
       </div>
@@ -4323,6 +4327,56 @@ function renderReporteLimpieza(from,to){
     <div class="mlabel" style="margin:10px 0 0">Detalle por limpieza</div>
     ${list}`;
 }
+// ── Control de limpiezas: muestra qué visitas cuenta la app como limpieza, cuáles parecen limpiezas y no cuenta, y cuáles cuenta sin datos ──
+function cpAuditRows(from,to){
+  const m=x=>{ if(!x) return null; const [a,b]=String(x).split(':').map(Number); return a*60+(b||0); };
+  const out=[];
+  Object.keys(schedule).filter(k=>k>=from&&k<=to).sort().forEach(k=>{
+    (schedule[k]||[]).forEach((e,idx)=>{
+      if(e.status!=='done') return;
+      const cl=getClientById(e.clientId); if(!cl||cl.deleted) return;
+      const cuenta=infTipo(e,cl)==='limpieza';
+      const s=m(e.time), f=m(e.endTime), span=(s!=null&&f!=null&&f>s)?f-s:0;
+      const parece=(e.duracionMin!=null&&e.duracionMin>=120)||(e.cierre&&e.cierre.tipo==='limpieza')||span>=180||e.tipo==='limpieza';
+      if(!cuenta&&!parece) return;
+      const faltan=[]; if(e.acidoLitros==null) faltan.push('sin ácido'); if(e.duracionMin==null) faltan.push('sin tiempo'); if(!e.dificultad) faltan.push('sin valorar');
+      out.push({k,idx,cl,e,cuenta,faltan,sinDatos:e.acidoLitros==null&&e.duracionMin==null});
+    });
+  });
+  return out;
+}
+window.cpSetTipoVisita=function(k,idx,tipo){
+  const e=(schedule[k]||[])[idx]; if(!e) return;
+  e.tipo=tipo;
+  if(e.cierre&&(e.cierre.tipo==='limpieza'||e.cierre.tipo==='mant')) e.cierre.tipo=(tipo==='limpieza')?'limpieza':'mant';
+  dbSave();
+  if(e.supabase_id) saveTrabajoToSupabase(e,k).catch(()=>toast('⚠ Se guardó acá, pero no se pudo subir a la nube todavía'));
+  toast(tipo==='limpieza'?'✓ Ahora cuenta como limpieza':'✓ Ya no cuenta como limpieza');
+  renderFinanzas();
+};
+function renderControlLimpiezas(from,to){
+  const box=document.getElementById('fin-control'); if(!box) return;
+  const rows=cpAuditRows(from,to);
+  const cuentan=rows.filter(r=>r.cuenta), faltan=rows.filter(r=>!r.cuenta), sinDatos=cuentan.filter(r=>r.sinDatos);
+  if(!rows.length){ box.innerHTML='<div class="nodata" style="padding:8px 0">Sin limpiezas en este período</div>'; return; }
+  const kpi=(l,v,sub,col)=>`<div class="fin-kpi"><div class="fin-kpi-label">${l}</div><div class="fin-kpi-val" style="color:${col||'var(--c6)'}">${v}</div><div class="fin-kpi-sub">${sub}</div></div>`;
+  const byDay={}; rows.forEach(r=>{ (byDay[r.k]=byDay[r.k]||[]).push(r); });
+  const item=r=>{
+    const tag=r.cuenta?(r.sinDatos?'<span style="color:#e8a33d;font-weight:800">cuenta · sin datos</span>':'<span style="color:var(--c6);font-weight:800">cuenta</span>'):'<span style="color:#e8a33d;font-weight:800">⚠ no cuenta</span>';
+    const btn=r.cuenta?`<span class="aa-chip" style="padding:3px 9px;font-size:11px" onclick="cpSetTipoVisita('${r.k}',${r.idx},'mantenimiento')">No es limpieza</span>`:`<span class="aa-chip on" style="padding:3px 9px;font-size:11px" onclick="cpSetTipoVisita('${r.k}',${r.idx},'limpieza')">Es limpieza</span>`;
+    return `<div class="fr" style="align-items:center"><div><div class="fc">${esc(r.cl.n)}</div><div class="fd">${tag}${r.faltan.length?' · '+r.faltan.join(', '):''}${r.e.duracionMin!=null?' · '+fmtHs(r.e.duracionMin):''}</div></div>${btn}</div>`;
+  };
+  const dias=Object.keys(byDay).sort().reverse().map(k=>`<div class="mlabel" style="margin:10px 0 2px">${k} · ${byDay[k].length}</div>`+byDay[k].map(item).join('')).join('');
+  box.innerHTML=`
+    <div class="fin-kpis" style="padding:0;margin-bottom:10px">
+      ${kpi('Cuentan como limpieza',cuentan.length,'las del reporte de arriba')}
+      ${kpi('Parecen limpieza y no cuentan',faltan.length,'cliente figura como mantenimiento','#e8a33d')}
+      ${kpi('Cuentan sin ácido ni tiempo',sinDatos.length,'¿son mantenimientos?','#e8a33d')}
+      ${kpi('Total si sumás las que faltan',cuentan.length+faltan.length,'')}
+    </div>
+    <div class="fd" style="margin-bottom:4px">Tocá “Es limpieza” o “No es limpieza” en cada visita: queda guardado y las estadísticas se recalculan.</div>
+    ${dias}`;
+}
 // ── Mantenimientos: las horas son de SALIDA a REGRESO (no 30 min por visita) ──
 // Salida = primera visita menos el viaje desde la base; regreso = última visita más el viaje de vuelta a la base.
 // Solo cuentan los mantenimientos hechos: una limpieza que quedó haciendo tu compañero no suma horas.
@@ -4661,6 +4715,7 @@ function renderFinanzas(){
 
   renderReporteLimpieza(from,to);
   renderReporteMant(from,to);
+  renderControlLimpiezas(from,to);
 
   // Lista de transacciones del período
   const transEl = document.getElementById('fin-trans-list');
