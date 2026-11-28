@@ -1986,6 +1986,37 @@ function esc(v){
 function cpIsPlus(c){ return !!(c&&c.plan&&c.plan.plus); }
 function cpPlusCls(c){ return cpIsPlus(c)?' plus-gold':''; }
 function cpPlusTag(c){ return cpIsPlus(c)?'<span class="plus-tag">★ PLUS</span>':''; }
+// ── Recorrido del cliente: "cómo empezó" es la única fuente de verdad de qué servicio tiene ──
+//  mant = solo mantenimiento · limpieza_mant = limpieza inicial + mantenimiento
+//  limpieza = limpieza puntual · puntual = reparación / filtrado puntual
+const CP_ORIGENES={mant:'Solo mantenimiento',limpieza_mant:'Limpieza inicial + mantenimiento',limpieza:'Solo limpieza puntual',puntual:'Reparación / filtrado puntual'};
+const CP_ORIGEN_CORTO={mant:'Mantenimiento',limpieza_mant:'Limpieza + mant.',limpieza:'Limpieza',puntual:'Puntual'};
+function cpOrigenOf(c){
+  if(c&&c.plan&&c.plan.origen&&CP_ORIGENES[c.plan.origen]) return c.plan.origen;
+  const s=((c&&c.service)||'').toLowerCase();           // clientes viejos: se deduce del texto del servicio
+  if(/mant/.test(s)&&/limp/.test(s)) return 'limpieza_mant';
+  if(/mant/.test(s)) return 'mant';
+  if(/profunda|limpieza/.test(s)) return 'limpieza';
+  return 'puntual';
+}
+const cpOrigenTag=c=>'<span class="origen-tag">'+CP_ORIGEN_CORTO[cpOrigenOf(c)]+'</span>';
+// texto "Servicio" derivado (lo usan listas, filtros y la agenda): ya no se carga a mano
+function cpDeriveService(c){
+  const o=cpOrigenOf(c), f=c.plan&&c.plan.freq;
+  if(o==='limpieza_mant') return 'Mant. y Limp.';
+  if(o==='mant') return f==='biweekly'?'Mant. quincenal':(f==='monthly'?'Mant. mensual':'Mant. semanal');
+  if(o==='limpieza') return 'Limpieza profunda';
+  return 'Filtrado';
+}
+// tipo de una visita: 'mantenimiento' | 'limpieza' | 'puntual'
+function cpTipoFromSvc(svc){ const s=(svc||'').toLowerCase(); if(/mant/.test(s)) return 'mantenimiento'; if(/profunda|limpieza/.test(s)) return 'limpieza'; return 'puntual'; }
+function cpJobTipo(j){
+  if(j&&j.tipo) return j.tipo;
+  const m=x=>{ if(!x) return null; const [a,b]=String(x).split(':').map(Number); return a*60+(b||0); };   // visitas viejas sin tipo: se estima por duración
+  const a=m(j.time||j.hora_inicio), b=m(j.endTime||j.hora_fin);
+  const d=(j.duracionMin||j.duracion_min)||((a!=null&&b!=null&&b>a)?b-a:0);
+  return d>=180?'limpieza':'mantenimiento';
+}
 function normName(s){ return s.toLowerCase().replace(/[^a-záéíóúüñ0-9 ]/gi,'').trim(); }
 function findOrCreateClient(name,zone,svc,price,addr,lat,lng){
   // Buscar por nombre exacto o normalizado (evita duplicados por capitalización/espacios)
@@ -2455,7 +2486,7 @@ function renderClients(list){
     <div class="cr${c.status==='inactivo'?' cr-inactivo':''}">
       <div class="cav ${c.avc}">${c.av}</div>
       <div style="flex:1;min-width:0" onclick="showClientHistory(${c.id})">
-        <div class="cn${cpPlusCls(c)}">${esc(c.n)}${cpPlusTag(c)}</div>
+        <div class="cn${cpPlusCls(c)}">${esc(c.n)}${cpPlusTag(c)}${cpOrigenTag(c)}</div>
         <div class="cz">${esc(c.zone)} · ${esc(c.service)} · Últ: ${esc(c.last)}</div>
         ${sfil==='incompletos'?`<div style="margin-top:4px;font-size:10px;color:var(--amber)">⚠ Falta: ${clientMissingFields(c).join(', ')}</div>`:''}
         ${c.notes?`<div class="jcard-notes" style="margin-top:4px">📝 ${esc(c.notes)}</div>`:''}
@@ -3983,7 +4014,10 @@ function saveWork(){
   const realZone = existingCl ? existingCl.zone : (document.getElementById('nw-zone')?.value || 'Capital');
   const clientId = findOrCreateClient(name, realZone, svc, price, '');
   const cl = getClientById(clientId);
-  if(cl){ cl.service=svc; cl.price=price; }
+  // El servicio y el valor del CLIENTE ya no se pisan al cargar un trabajo suelto (antes una limpieza
+  // le cambiaba el "Servicio" y el valor de su mantenimiento). Cada visita guarda su propio tipo y valor.
+  const _tipo=cpTipoFromSvc(svc);
+  if(cl&&!existingCl){ cl.plan=Object.assign({},cl.plan||{},{origen:_tipo==='mantenimiento'?'mant':(_tipo==='limpieza'?'limpieza':'puntual')}); }
 
   const recurrenceId = recurType!=='none' ? ('rec-'+Date.now()) : null;
 
@@ -4017,7 +4051,7 @@ function saveWork(){
     // creada muy rápido no alcanzaba a cancelar la subida en curso, y la
     // tarea "fantasma" quedaba viva en la nube y volvía a aparecer sola.
     schedule[d].push({clientId,time:start,endTime:end,notes,status:'pend',recurrenceId,
-      assignVal, assignLabel, asignaciones: assignUserIds.map(uid=>({user_id:uid})), _lid:_nextJobLid++, price,
+      assignVal, assignLabel, asignaciones: assignUserIds.map(uid=>({user_id:uid})), _lid:_nextJobLid++, price, tipo:_tipo,
       cierre:(_di===0&&_tieneCierre)?Object.assign({},_cierre0):undefined});
   });
 
@@ -5103,6 +5137,7 @@ async function saveCliente(){
     toast('⚠ Ya existe "'+dupCheck.n+'". Editalo en vez de crear uno nuevo.');
     return;
   }
+  if(window.cpFichaDerive) cpFichaDerive();   // servicio y 'servicios que usa' se derivan del recorrido
   const svc = document.getElementById('nc-svc').value;
   const zona = document.getElementById('nc-zona').value || 'Capital';
   const precio = parseInt(document.getElementById('nc-precio').value)||20000;
@@ -6245,8 +6280,10 @@ function _mergeTrabajosIntoSchedule(dateKey, trabajosDelDia){
   const duracionLocal = new Map();
   const dificultadLocal = new Map();
   const cierreLocal = new Map();
+  const tipoLocal = new Map();
   schedule[dateKey].forEach(j=>{
     if(!j.supabase_id) return;
+    if(j.tipo!=null) tipoLocal.set(j.supabase_id, j.tipo);
     if(j.price!=null) preciosLocales.set(j.supabase_id, j.price);
     if(j.acidoLitros!=null) acidoLocal.set(j.supabase_id, j.acidoLitros);
     if(j.duracionMin!=null) duracionLocal.set(j.supabase_id, j.duracionMin);
@@ -6272,7 +6309,8 @@ function _mergeTrabajosIntoSchedule(dateKey, trabajosDelDia){
       acidoLitros:(t.acido_litros!=null?t.acido_litros:acidoLocal.get(t.id)),
       duracionMin:(t.duracion_min!=null?t.duracion_min:duracionLocal.get(t.id)),
       dificultad:(t.dificultad!=null?t.dificultad:dificultadLocal.get(t.id)),
-      cierre:(t.cierre!=null?t.cierre:cierreLocal.get(t.id))});
+      cierre:(t.cierre!=null?t.cierre:cierreLocal.get(t.id)),
+      tipo:(t.tipo!=null?t.tipo:tipoLocal.get(t.id))});
   });
   const pendientesFiltradas = pendientes.filter(p=> !nuevas.some(n=> n.clientId===p.clientId && n.time===p.time));
   schedule[dateKey] = [...nuevas, ...pendientesFiltradas];
@@ -6321,8 +6359,10 @@ async function syncTrabajosForDate(dateKey){
   const duracionLocal = new Map();
   const dificultadLocal = new Map();
   const cierreLocal = new Map();
+  const tipoLocal = new Map();
   schedule[dateKey].forEach(j=>{
     if(!j.supabase_id) return;
+    if(j.tipo!=null) tipoLocal.set(j.supabase_id, j.tipo);
     if(j.price!=null) preciosLocales.set(j.supabase_id, j.price);
     if(j.acidoLitros!=null) acidoLocal.set(j.supabase_id, j.acidoLitros);
     if(j.duracionMin!=null) duracionLocal.set(j.supabase_id, j.duracionMin);
@@ -6349,7 +6389,8 @@ async function syncTrabajosForDate(dateKey){
       acidoLitros:(t.acido_litros!=null?t.acido_litros:acidoLocal.get(t.id)),
       duracionMin:(t.duracion_min!=null?t.duracion_min:duracionLocal.get(t.id)),
       dificultad:(t.dificultad!=null?t.dificultad:dificultadLocal.get(t.id)),
-      cierre:(t.cierre!=null?t.cierre:cierreLocal.get(t.id))});
+      cierre:(t.cierre!=null?t.cierre:cierreLocal.get(t.id)),
+      tipo:(t.tipo!=null?t.tipo:tipoLocal.get(t.id))});
   });
 
   // Si alguna "pendiente" ya aparece en 'nuevas' (le llegó su supabase_id
@@ -6508,19 +6549,21 @@ async function saveTrabajoToSupabase(job,dateKey){
     // Supabase, se reintenta sin ellas para no romper el guardado del resto.
     if(job.dificultad!=null && !window._noColDificultad) p.dificultad=job.dificultad;
     if(job.cierre!=null && !window._noColCierre) p.cierre=job.cierre;
+    if(job.tipo!=null && !window._noColTipo) p.tipo=job.tipo;
     const _colFaltante = er => {
       const t=((er&&er.message)||'')+((er&&er.details)||'');
       if(p.dificultad!==undefined && /dificultad/i.test(t)){ window._noColDificultad=true; delete p.dificultad; return true; }
       if(p.cierre!==undefined && /cierre/i.test(t)){ window._noColCierre=true; delete p.cierre; return true; }
+      if(p.tipo!==undefined && /tipo/i.test(t)){ window._noColTipo=true; delete p.tipo; return true; }
       return false;
     };
     if(job.supabase_id){
       let error;
-      for(let i=0;i<3;i++){ ({error}=await sb.from('trabajos').update(p).eq('id',job.supabase_id)); if(!(error&&_colFaltante(error))) break; }
+      for(let i=0;i<4;i++){ ({error}=await sb.from('trabajos').update(p).eq('id',job.supabase_id)); if(!(error&&_colFaltante(error))) break; }
       if(error) throw error;
     } else {
       let data,error;
-      for(let i=0;i<3;i++){ ({data,error}=await sb.from('trabajos').insert(p).select().single()); if(!(error&&_colFaltante(error))) break; }
+      for(let i=0;i<4;i++){ ({data,error}=await sb.from('trabajos').insert(p).select().single()); if(!(error&&_colFaltante(error))) break; }
       if(error) throw error;
       if(data) job.supabase_id=data.id;
       else throw new Error('Supabase no devolvió el ID del trabajo');
@@ -7583,14 +7626,25 @@ function exportToGoogleCalendar(dateKey){
         <option>Rivadavia</option><option>Santa Lucía</option><option>Caucete</option><option>9 de Julio</option>
       </select>
     </div>
-    <div class="mfield">
-      <div class="mlabel">Servicio</div>
+    <div class="mfield" id="nc-reco-box" style="border:1px solid var(--border);border-radius:12px;padding:10px 12px">
+      <div class="mlabel">Recorrido del cliente · cómo empezó</div>
+      <div class="aa-chips" id="nc-origen-chips"></div>
+      <div id="nc-limp-row" style="display:none;margin-top:8px">
+        <div style="display:flex;gap:8px">
+          <select class="minput" id="nc-limp-estado"><option value="pend">Limpieza inicial: pendiente</option><option value="hecha">Limpieza inicial: ya hecha</option></select>
+          <input class="minput" id="nc-limp-fecha" type="date" title="Fecha de la limpieza (opcional)">
+        </div>
+      </div>
+      <div id="nc-historial" style="font-size:11px;color:var(--text3);margin-top:8px;line-height:1.5"></div>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px">Reparaciones y filtrados se cargan como visitas sueltas: quedan en el historial pero no cambian este recorrido.</div>
+    </div>
+    <div style="display:none">
       <select class="minput" id="nc-svc">
-        <option>Mant. semanal</option><option>Mant. quincenal</option>
+        <option>Mant. semanal</option><option>Mant. quincenal</option><option>Mant. mensual</option><option>Mant. y Limp.</option>
         <option>Limpieza profunda</option><option>Filtrado</option>
       </select>
     </div>
-    <div class="mfield">
+    <div class="mfield" style="display:none">
       <div class="mlabel">Servicios que usa</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text2);background:var(--pdim);border:1px solid var(--border);border-radius:8px;padding:7px 10px;cursor:pointer">
@@ -7609,7 +7663,7 @@ function exportToGoogleCalendar(dateKey){
       <input class="minput" id="nc-precio" type="number" placeholder="Ej: 25000">
     </div>
     <div class="mfield" id="nc-plan-box" style="border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--pdim)">
-      <div class="mlabel" style="color:var(--c6)">🗓 Plan de visitas (para generar la agenda automática)</div>
+      <div class="mlabel" style="color:var(--c6)">🗓 Mantenimiento automático</div>
       <div style="display:flex;gap:8px;margin-top:6px">
         <select class="minput" id="nc-plan-freq" title="Frecuencia" onchange="cpPlanFreqChange()">
           <option value="">Sin plan de mantenimiento</option>
@@ -7632,7 +7686,7 @@ function exportToGoogleCalendar(dateKey){
         <input class="minput" id="nc-plan-time" type="time" title="Hora fija (opcional)">
         <select class="minput" id="nc-plan-assign" title="Responsable"><option value="">Responsable: sin asignar</option></select>
       </div>
-      <div style="font-size:10px;color:var(--text3);margin-top:6px">Hora vacía = la app la calcula según la ruta. Día automático = agrupa por zona y equilibra la carga.</div>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px">Hora vacía = la app la calcula según la ruta. Día automático = agrupa por zona y equilibra la carga. La fecha “Inicia” es cuándo arranca el mantenimiento (la elegís vos).</div>
     </div>
     <div class="mfield">
       <div class="mlabel">Pileta — medidas y material</div>
@@ -8079,6 +8133,7 @@ const CFG_KEY='cp_aa_cfg_v1';
 const st=document.createElement('style');
 st.textContent=`
 .plus-gold{color:#D9A514!important}
+.origen-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:9px;font-weight:700;color:var(--text2);border:1px solid var(--border);vertical-align:middle}
 .plus-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:9px;font-weight:800;letter-spacing:.3px;color:#3a2a00;background:linear-gradient(135deg,#F6D365,#D4A017);vertical-align:middle}
 .aa-chips{display:flex;gap:6px;flex-wrap:wrap}
 .aa-chip{white-space:nowrap;padding:7px 11px;border-radius:999px;border:1px solid var(--border);font-size:12px;font-weight:700;color:var(--text2);cursor:pointer;user-select:none}
@@ -8117,6 +8172,8 @@ wrap.innerHTML=`
         <div class="mfield" style="flex:1"><div class="mlabel">Sale de la base a las</div><input class="minput" id="aa-time" type="time" value="09:00"></div>
         <div class="mfield" style="flex:1"><div class="mlabel">Jornada hasta</div><input class="minput" id="aa-end" type="time" value="18:00"></div>
       </div>
+      <div class="mfield"><div class="mlabel">Máx. mantenimientos por día (por responsable)</div><input class="minput" id="aa-cap" type="number" min="1" max="40" value="12" inputmode="numeric">
+        <div style="font-size:10px;color:var(--text3);margin-top:4px">Si un día se pasa, los clientes más cercanos a la zona del día siguiente pasan a ese día.</div></div>
       <div class="mfield"><div class="mlabel">Margen extra entre visitas (min)</div><input class="minput" id="aa-buf" type="number" min="0" max="30" value="5" inputmode="numeric">
         <div style="font-size:10px;color:var(--text3);margin-top:4px">Se suma a cada traslado: estacionar, entrar al domicilio, guardar herramientas. Ponelo en 0 si no lo querés.</div></div>
       <div class="mfield"><div class="mlabel">Días de trabajo</div><div class="aa-chips" id="aa-days"></div></div>
@@ -8216,8 +8273,59 @@ function fillAssignOptions(selected){
     (gr.length?'<optgroup label="Grupos">'+gr.map(g=>`<option value="group:${esc(g.id)}">🏷 ${esc(g.nombre)}</option>`).join('')+'</optgroup>':'');
   if(selected) sel.value=selected;
 }
+// ── recorrido en la ficha ──
+window._ncOrigen='mant';
+window.cpOrigenSet=function(o){
+  window._ncOrigen=o;
+  document.querySelectorAll('#nc-origen-chips .aa-chip').forEach(e=>e.classList.toggle('on',e.dataset.o===o));
+  const lr=document.getElementById('nc-limp-row'); if(lr) lr.style.display=(o==='limpieza_mant'||o==='limpieza')?'block':'none';
+  const pb=document.getElementById('nc-plan-box'); if(pb) pb.style.display=(o==='mant'||o==='limpieza_mant')?'':'none';
+};
+window.cpFichaDerive=function(){
+  const o=window._ncOrigen||'mant';
+  const f=(document.getElementById('nc-plan-freq')||{}).value||'';
+  const tmp={plan:{origen:o,freq:(o==='mant'||o==='limpieza_mant')?f:''}};
+  const svc=cpDeriveService(tmp);
+  const sel=document.getElementById('nc-svc'); if(sel) sel.value=svc;
+  const on=(id,v)=>{const e=document.getElementById(id); if(e) e.checked=v;};
+  on('nc-svc-limpieza',o==='limpieza'||o==='limpieza_mant');
+  on('nc-svc-mantenimiento',o==='mant'||o==='limpieza_mant');
+  on('nc-svc-reparacion',o==='puntual');
+};
+// historial automático: visitas reales del cliente por tipo
+window.cpHistorialLoad=async function(c){
+  const box=document.getElementById('nc-historial'); if(!box) return;
+  if(!c){ box.textContent='El historial se arma solo con las visitas que se carguen.'; return; }
+  box.textContent='Cargando historial…';
+  let rows=null;
+  try{
+    if(typeof sb!=='undefined'&&sb&&c.supabase_id&&navigator.onLine){
+      const sel=window._noColTipo?'fecha,status,hora_inicio,hora_fin,duracion_min':'fecha,status,hora_inicio,hora_fin,duracion_min,tipo';
+      let r=await sb.from('trabajos').select(sel).eq('cliente_id',c.supabase_id);
+      if(r.error&&/tipo/i.test(r.error.message||'')){ window._noColTipo=true; r=await sb.from('trabajos').select('fecha,status,hora_inicio,hora_fin,duracion_min').eq('cliente_id',c.supabase_id); }
+      if(!r.error&&r.data) rows=r.data.map(t=>({fecha:t.fecha,done:t.status==='done'||t.status==='completado',tipo:cpJobTipo({tipo:t.tipo,time:t.hora_inicio,endTime:t.hora_fin,duracionMin:t.duracion_min})}));
+    }
+  }catch(e){}
+  if(!rows){ // sin nube: lo que hay en la agenda local
+    rows=[]; Object.keys(schedule||{}).forEach(k=>(schedule[k]||[]).forEach(j=>{ if(j.clientId===c.id) rows.push({fecha:k,done:j.status==='done',tipo:cpJobTipo(j)}); }));
+  }
+  const hoy=(typeof dateKeyOf==='function'?null:null)||new Date().toISOString().slice(0,10);
+  const hechas=rows.filter(r=>r.done), prox=rows.filter(r=>!r.done&&r.fecha>=hoy);
+  const cnt=t=>hechas.filter(r=>r.tipo===t).length;
+  const last=hechas.map(r=>r.fecha).sort().pop();
+  const fm=k=>{const [y,m,d]=k.split('-');return d+'/'+m+'/'+y;};
+  let t='Historial: '+cnt('limpieza')+' limpieza(s) · '+cnt('mantenimiento')+' mantenimiento(s) · '+cnt('puntual')+' puntual(es) hechas'+(last?' · última '+fm(last):'')+' · '+prox.length+' agendada(s)';
+  const lp=document.getElementById('nc-limp-estado');
+  if(cnt('limpieza')>0&&lp&&lp.value==='pend'&&(window._ncOrigen==='limpieza_mant'||window._ncOrigen==='limpieza')) t+='\n💡 Hay una limpieza hecha en el historial: podés marcar la limpieza inicial como “ya hecha”.';
+  box.style.whiteSpace='pre-line'; box.textContent=t;
+};
 window.cpPlanFill=function(c){
   const p=(c&&c.plan)||{};
+  const ch=document.getElementById('nc-origen-chips');
+  if(ch) ch.innerHTML=Object.keys(CP_ORIGENES).map(k=>`<span class="aa-chip" data-o="${k}" onclick="cpOrigenSet('${k}')">${CP_ORIGENES[k]}</span>`).join('');
+  cpOrigenSet(c?cpOrigenOf(c):'mant');
+  { const e=document.getElementById('nc-limp-estado'); if(e) e.value=p.limpieza||'pend'; const f=document.getElementById('nc-limp-fecha'); if(f) f.value=p.limpiezaFecha||''; }
+  cpHistorialLoad(c);
   const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v;};
   set('nc-plan-freq',p.freq||'');
   set('nc-plan-dow',(p.dow===0||p.dow)?String(p.dow):'');
@@ -8232,8 +8340,13 @@ window.cpPlanRead=function(prev){
   const g=id=>(document.getElementById(id)||{}).value||'';
   const freq=g('nc-plan-freq'),dow=g('nc-plan-dow'),time=g('nc-plan-time'),assign=g('nc-plan-assign'),start=g('nc-plan-start');
   const plus=!!(document.getElementById('nc-plan-plus')||{}).checked;
-  if(!freq&&!dow&&!time&&!assign&&!start&&!plus) return null;
-  const out=Object.assign({},prev||{},{freq,dow:dow===''?null:Number(dow),time,assign,start,plus});
+  const origen=window._ncOrigen||'mant';
+  const hasMant=(origen==='mant'||origen==='limpieza_mant');
+  const conLimp=(origen==='limpieza_mant'||origen==='limpieza');
+  const out=Object.assign({},prev||{},{origen});
+  if(conLimp){ out.limpieza=g('nc-limp-estado')||'pend'; out.limpiezaFecha=g('nc-limp-fecha'); } else { delete out.limpieza; delete out.limpiezaFecha; }
+  if(hasMant){ Object.assign(out,{freq,dow:dow===''?null:Number(dow),time,assign,start,plus}); }
+  else { out.freq=''; out.plus=false; out.start=''; out.dow=null; out.time=''; out.assign=''; }   // sin mantenimiento no queda en la bandeja
   return out;
 };
 
@@ -8244,6 +8357,7 @@ function loadCfg(){
     const c=JSON.parse(localStorage.getItem(CFG_KEY)||'{}');
     if(c.endTime) document.getElementById('aa-end').value=c.endTime;
     if(typeof c.buffer==='number') document.getElementById('aa-buf').value=c.buffer;
+    if(c.cap) document.getElementById('aa-cap').value=c.cap;
     if(c.time) document.getElementById('aa-time').value=c.time;
     if(c.weeks) document.getElementById('aa-weeks').value=c.weeks;
     if(typeof c.lunch==='boolean') document.getElementById('aa-lunch').checked=c.lunch;
@@ -8252,7 +8366,7 @@ function loadCfg(){
   }catch(e){}
 }
 function saveCfg(cfg){
-  try{localStorage.setItem(CFG_KEY,JSON.stringify({buffer:cfg.buffer,reorg:cfg.reorg,endTime:cfg.endTime,time:cfg.startTime,weeks:cfg.weeks,lunch:cfg.lunch,days:[...cfg.days]}));}catch(e){}
+  try{localStorage.setItem(CFG_KEY,JSON.stringify({cap:cfg.cap,buffer:cfg.buffer,reorg:cfg.reorg,endTime:cfg.endTime,time:cfg.startTime,weeks:cfg.weeks,lunch:cfg.lunch,days:[...cfg.days]}));}catch(e){}
 }
 function renderDayChips(){
   document.getElementById('aa-days').innerHTML=[1,2,3,4,5,6,0].map(d=>
@@ -8267,6 +8381,7 @@ function readCfg(){
     startTime:document.getElementById('aa-time').value||'09:00',
     lunch:document.getElementById('aa-lunch').checked,
     reorg:document.getElementById('aa-reorg').checked,
+    cap:Math.max(1,Math.min(40,parseInt(document.getElementById('aa-cap').value)||12)),
     buffer:Math.max(0,Math.min(30,parseInt(document.getElementById('aa-buf').value)||0)),
     days:new Set(cfgDays)
   };
@@ -8309,9 +8424,11 @@ function pathKm(list,start){
 }
 
 // ── horarios de un día (anclas con hora fija + resto escalonado) ──
-function layoutDay(stops,cfg){
+function layoutDay(stops,cfg,busy){
   const base=(typeof baseLocation!=='undefined')?baseLocation:null;
   const anchored=stops.filter(s=>s.p.time).map(s=>({...s,start:toMin(s.p.time),dur:durationMin(s.c)})).sort((a,b)=>a.start-b.start);
+  // horas fijas del plan + visitas ya agendadas que no se tocan: el resto se acomoda alrededor
+  const blockers=anchored.map(a=>({start:a.start,end:a.start+a.dur,pad:0})).concat((busy||[]).map(b=>({start:b.start,end:b.end,pad:cfg.buffer||0})));
   const flexAll=stops.filter(s=>!s.p.time);
   const manual=flexAll.filter(s=>s.p.ord!=null).sort((a,b)=>a.p.ord-b.p.ord);
   const flex=manual.concat(orderRoute(flexAll.filter(s=>s.p.ord==null),base));
@@ -8322,13 +8439,13 @@ function layoutDay(stops,cfg){
     let leg=0, real=false;
     if(hasGps(s.c)){ const pt=[s.c.lat,s.c.lng]; if(prev){ const tb=travelBetween(prev,pt); leg=tb.min+(cfg.buffer||0); real=tb.real; t+=leg; } prev=pt; }
     else if(out.length){ leg=10; t+=leg; }
-    for(let k=0;k<6;k++){ // evitar choques con almuerzo y horas fijas
+    for(let k=0;k<10;k++){ // evitar choques con almuerzo y horas fijas
       let moved=false;
       if(cfg.lunch){
         if(t>=13*60&&t<14*60){t=14*60;moved=true;}
         else if(t<13*60&&t+dur>13*60+15){t=14*60;moved=true;}
       }
-      for(const a of anchored){ if(t<a.start+a.dur && t+dur>a.start){ t=a.start+a.dur; moved=true; } }
+      for(const a of blockers){ if(t<a.end && t+dur>a.start){ t=a.end+a.pad; moved=true; } }
       if(!moved) break;
     }
     out.push({...s,start:t,dur,end:t+dur,travel:leg,treal:real}); t+=dur;
@@ -8337,7 +8454,7 @@ function layoutDay(stops,cfg){
   out.sort((a,b)=>a.start-b.start);
   let maxEnd=0;
   out.forEach((s,i)=>{ s.clash=i>0&&s.start<maxEnd; maxEnd=Math.max(maxEnd,s.end); });
-  return {stops:out,km:pathKm(out,base),endMin:maxEnd,driveMin:out.reduce((a,s)=>a+(s.travel||0),0),workMin:out.reduce((a,s)=>a+s.dur,0)};
+  return {stops:out,km:pathKm(out,base),endMin:maxEnd,driveMin:out.reduce((a,s)=>a+(s.travel||0),0),workMin:out.reduce((a,s)=>a+s.dur,0),busy:busy||[]};
 }
 
 // ── propuesta ──
@@ -8363,6 +8480,22 @@ function angleSort(list){
     g.sort((a,b)=>Math.atan2(a.c.lat-cy,a.c.lng-cx)-Math.atan2(b.c.lat-cy,b.c.lng-cx));
   }
   return g.concat(ng);
+}
+// Visitas ya agendadas ese día que NO forman parte de la propuesta (no se tocan): bloquean su horario
+// para el responsable al que corresponden (o para todos si no tienen responsable asignado).
+function busyFor(key,crew,inProp){
+  const ids=crew?resolveAssign(crew).ids:[];
+  const out=[];
+  (schedule[key]||[]).forEach(j=>{
+    if(inProp.has(j)||!j.time) return;
+    const jc=getClientById(j.clientId); if(!jc) return;
+    const ju=(j.asignaciones||[]).map(a=>a.user_id);
+    if(ju.length&&ids.length&&!ju.some(u=>ids.includes(u))) return; // es de otra persona
+    const s0=toMin(j.time); if(s0==null) return;
+    const e0=toMin(j.endTime), dur=durationMin(jc);
+    out.push({start:s0,end:(e0!=null&&e0>s0)?e0:s0+dur,name:jc.n,maint:!!(jc.plan&&cpResolvePlan(jc).freq!=='none')});
+  });
+  return out.sort((a,b)=>a.start-b.start);
 }
 function buildProposal(cfg){
   // semanas completas: el período se extiende hasta el domingo, así ninguna zona queda reorganizada a medias
@@ -8475,15 +8608,55 @@ function buildProposal(cfg){
   });
   // visitas liberadas que no encontraron lugar (ej. el cliente pasó a quincenal): quedan como estaban
   Object.values(rel).forEach(w=>Object.values(w).forEach(r=>{ if(!r.used) stats.leftover++; }));
-  const days=Object.keys(byDate).sort().map(key=>makeDay(key,byDate[key],cfg));
+  // Visitas ya agendadas que NO se tocan (otras personas, limpiezas, hechas...): ocupan su horario
+  const inProp=new Set(); Object.values(byDate).forEach(l=>l.forEach(x=>{ if(x.job) inProp.add(x.job); }));
+  const busyOf=(key,crew)=>busyFor(key,crew,inProp);
+  const maintBusy=(key,crew)=>busyOf(key,crew).filter(b=>b.maint).length;
+  // TOPE de mantenimientos por día (por responsable): los que sobran y quedan más cerca de la zona
+  // del día siguiente pasan a ese día (si es el último día de la semana, al anterior si tiene lugar).
+  stats.capMoved=0; stats.capStuck=0;
+  const cap=cfg.cap||0;
+  if(cap>0){
+    const wdOf=mon=>[0,1,2,3,4,5,6].map(i=>addDays(mon,i)).filter(d=>cfg.days.has(d.getDay())&&dkey(d)>=startKey&&dkey(d)<=endKey).map(dkey);
+    const crewsAll=[...new Set(elig.map(x=>x.crew))];
+    const pts=l=>l.filter(x=>hasGps(x.c)).map(x=>[x.c.lat,x.c.lng]);
+    let guard=0, changed=true;
+    while(changed&&guard++<80){
+      changed=false;
+      for(const crew of crewsAll){
+        for(const key of Object.keys(byDate).sort()){
+          const list=(byDate[key]||[]).filter(x=>x.crew===crew);
+          const over=list.length+maintBusy(key,crew)-cap;
+          if(over<=0) continue;
+          const movable=list.filter(x=>x.p.dow==null&&!x.p.time); // los fijados a mano no se mueven
+          if(!movable.length) continue;
+          const wd=wdOf(mondayOf(pk(key))), i=wd.indexOf(key);
+          let recv=(i>=0&&i+1<wd.length)?wd[i+1]:null;
+          if(recv==null&&i>0){ const pv=wd[i-1]; if((byDate[pv]||[]).filter(x=>x.crew===crew).length+maintBusy(pv,crew)<cap) recv=pv; }
+          if(recv==null) continue;
+          const rc=centroid(pts((byDate[recv]||[]).filter(x=>x.crew===crew))), oc=centroid(pts(list));
+          const score=x=>{ if(!hasGps(x.c)) return 1e6; const q=[x.c.lat,x.c.lng]; return rc?haversineKm(q,rc):(oc?-haversineKm(q,oc):0); };
+          movable.sort((a,b)=>score(a)-score(b)); // primero los más cercanos al día que recibe (el borde con la otra zona)
+          movable.slice(0,Math.min(over,movable.length)).forEach(x=>{
+            byDate[key]=byDate[key].filter(y=>y!==x);
+            (byDate[recv]=byDate[recv]||[]).push(Object.assign({},x,{capFrom:x.capFrom||key}));
+          });
+          changed=true;
+        }
+      }
+    }
+    Object.values(byDate).forEach(l=>l.forEach(x=>{ if(x.capFrom) stats.capMoved++; }));
+    crewsAll.forEach(crew=>Object.keys(byDate).forEach(key=>{ if((byDate[key]||[]).filter(x=>x.crew===crew).length+maintBusy(key,crew)>cap) stats.capStuck++; }));
+  }
+  const days=Object.keys(byDate).sort().filter(key=>byDate[key].length).map(key=>makeDay(key,byDate[key],cfg,busyOf));
   const crews=new Set(); days.forEach(d=>d.crews.forEach(c=>crews.add(c.crew)));
   stats.multiCrew=crews.size>1;
   stats.overDays=days.filter(d=>d.crews.some(c=>c.lay.endMin>toMin(cfg.endTime))).length;
-  return {days,stats,cfg,end};
+  return {days,stats,cfg,end,busyFor:busyOf};
 }
-function makeDay(key,stops,cfg){
+function makeDay(key,stops,cfg,busyOf){
   const by={}; stops.forEach(x=>(by[x.crew]=by[x.crew]||[]).push(x));
-  const crews=Object.keys(by).sort().map(crew=>({crew,stops:by[crew],lay:layoutDay(by[crew],cfg)}));
+  const crews=Object.keys(by).sort().map(crew=>({crew,stops:by[crew],lay:layoutDay(by[crew],cfg,busyOf(key,crew))}));
   return {key,on:true,crews};
 }
 const dayStops=d=>d.crews.reduce((a,c)=>a+c.stops.length,0);
@@ -8561,14 +8734,16 @@ function renderProposal(){
     (st.skipNone?` · ${st.skipNone} activos fuera de la bandeja (no se agendan)`:'')+
     (st.noGps?`<br><span class="aa-warn">⚠ ${st.noGps} sin ubicación GPS: van al final del día sin optimizar</span>`:'')+
     (mixed?`<br><span class="aa-warn">⚠ ${mixed} día(s) mezclan zonas: no entraba cada zona en un solo día (revisá el equipo, los días de trabajo o la jornada).</span>`:'')+
+    (st.capMoved?`<br><span style="color:var(--c6)">↪ ${st.capMoved} visita(s) pasaron al día siguiente por el tope de ${P.cfg.cap} (los clientes más cercanos a otra zona).</span>`:'')+
+    (st.capStuck?`<br><span class="aa-warn">⚠ ${st.capStuck} día(s) siguen pasando de ${P.cfg.cap}: no hay otro día con lugar esa semana, o están fijados a mano.</span>`:'')+
     (st.overDays?`<br><span class="aa-warn">⚠ ${st.overDays} días pasan de las ${P.cfg.endTime}: con esa carga no alcanza un solo equipo. Asigná responsables en el plan de los clientes, sumá días de trabajo o sacá visitas con ✕.</span>`:'')+`</div>`;
   if(!P.days.length) sum+='<div class="agenda-empty">No hay visitas para generar ni reorganizar en ese período. Revisá el plan de los clientes (frecuencia y día) o ampliá las semanas.</div>';
   const html=P.days.map((d,i)=>{
     const over=dayEnd(d)>endLim;
     const rows=d.crews.map(c=>
       (st.multiCrew?`<div class="aa-stop" style="background:var(--pdim);font-weight:800;color:var(--c6)">${esc(crewLabel(c.crew))} · ${c.stops.length} visitas · ${c.lay.km.toFixed(0)} km</div>`:'')+
-      c.lay.stops.map(s=>`<div class="aa-stop"><span class="t">${fmt(s.start)}–${fmt(s.end)}</span><span class="n">${esc(s.c.n)}</span>`+
-        `<span class="z">${s.travel?'🚗 '+s.travel+'′ · ':''}${s.job&&s.fromKey!==d.key?'<span style="color:var(--c6);font-weight:800">↪ desde '+fromLbl(s.fromKey)+'</span> ':''}${s.p.time?'⚓ ':''}${s.clash?'<span class="aa-warn">⚠ se pisa </span>':''}${hasGps(s.c)?'':'⚠ '}${esc(s.c.zone||'')}</span><span class="x" onclick="cpAaRemove(${i},${s.c.id})">✕</span></div>`).join('')
+      c.lay.stops.map(s=>({k:'s',s,at:s.start})).concat((c.lay.busy||[]).map(b=>({k:'b',b,at:b.start}))).sort((x,y)=>x.at-y.at).map(it=>it.k==='b'?`<div class="aa-stop" style="opacity:.65;background:var(--pdim)"><span class="t">${fmt(it.b.start)}–${fmt(it.b.end)}</span><span class="n">⛔ ${esc(it.b.name)}</span><span class="z">ya agendado · no se toca</span></div>`:(s=>`<div class="aa-stop"><span class="t">${fmt(s.start)}–${fmt(s.end)}</span><span class="n">${esc(s.c.n)}</span>`+
+        `<span class="z">${s.travel?'🚗 '+s.travel+'′ · ':''}${s.capFrom?'<span style="color:var(--c6);font-weight:800">⤵ por tope (era '+fromLbl(s.capFrom)+')</span> ':''}${s.job&&s.fromKey!==d.key?'<span style="color:var(--c6);font-weight:800">↪ desde '+fromLbl(s.fromKey)+'</span> ':''}${s.p.time?'⚓ ':''}${s.clash?'<span class="aa-warn">⚠ se pisa </span>':''}${hasGps(s.c)?'':'⚠ '}${esc(s.c.zone||'')}</span><span class="x" onclick="cpAaRemove(${i},${s.c.id})">✕</span></div>`)(it.s)).join('')
     ).join('');
     return `<details class="aa-day${d.on?'':' off'}"><summary><input type="checkbox" ${d.on?'checked':''} onclick="event.stopPropagation();cpAaToggle(${i})" style="margin:0">`+
       `<span style="text-transform:capitalize">${dayLabel(d.key)}</span>`+
@@ -8581,7 +8756,7 @@ window.cpAaBack=showCfg;
 window.cpAaToggle=function(i){ PROP.days[i].on=!PROP.days[i].on; renderProposal(); };
 window.cpAaRemove=function(i,clientId){
   const d=PROP.days[i];
-  d.crews.forEach(c=>{ c.stops=c.stops.filter(x=>x.c.id!==clientId); c.lay=layoutDay(c.stops,PROP.cfg); });
+  d.crews.forEach(c=>{ c.stops=c.stops.filter(x=>x.c.id!==clientId); c.lay=layoutDay(c.stops,PROP.cfg,PROP.busyFor?PROP.busyFor(d.key,c.crew):[]); });
   d.crews=d.crews.filter(c=>c.stops.length);
   if(!d.crews.length) PROP.days.splice(i,1);
   renderProposal();
@@ -8634,7 +8809,7 @@ window.cpAaCommit=async function(){
       const a=resolveAssign(s.p.assign);
       recIds[s.c.id]=recIds[s.c.id]||('auto-'+s.c.id+'-'+Date.now());
       const job={clientId:s.c.id,time:t0,endTime:t1,notes:'',status:'pend',recurrenceId:recIds[s.c.id],
-        assignVal:s.p.assign||'',assignLabel:a.label,asignaciones:a.ids.map(uid=>({user_id:uid})),_lid:_nextJobLid++,_auto:true};
+        assignVal:s.p.assign||'',assignLabel:a.label,asignaciones:a.ids.map(uid=>({user_id:uid})),_lid:_nextJobLid++,_auto:true,tipo:'mantenimiento'};
       schedule[d.key].push(job);
       queue.push({job,key:d.key,ids:a.ids});
     });
@@ -8831,10 +9006,11 @@ window.cpMantSave=function(){
   }
   const start=document.getElementById('mm-start').value||'';
   const prevFreq=inBox(c)?c.plan.freq:null;
-  setPlan(c,{freq:MM.freq,start,plus:MM.plus});
+  const o0=cpOrigenOf(c), oNew=(o0==='limpieza'||o0==='limpieza_mant')?'limpieza_mant':'mant';
+  setPlan(c,{origen:oNew,freq:MM.freq,start,plus:MM.plus});
   let jobsRep=[]; if(prevFreq!==MM.freq) jobsRep=applyPrice(c); // nuevo en la bandeja o cambió la frecuencia: valor por defecto
   if(jobsRep.length) uploadJobPrices(jobsRep);
-  if(!/mant/i.test(c.service||'')) c.service=MM.freq==='biweekly'?'Mant. quincenal':'Mant. semanal';
+  c.service=cpDeriveService(c);
   closeModal('mant');
   try{ filterClients(); refreshClientDatalist(); }catch(e){}
   cpMantRender();
@@ -8857,13 +9033,13 @@ window.cpMantRender=function(){
 
 function rowChips(c){
   const p=c.plan||{}, d=dowOf(c);
-  return `<span class="aa-chip" style="padding:2px 8px;font-size:10px;cursor:default">${FREQ[p.freq]} · <b${c.price!==FREQ_PRICE[p.freq]?' style="color:#e8a33d"':''}>${money(c.price)}</b></span>`+
+  return cpOrigenTag(c)+`<span class="aa-chip" style="padding:2px 8px;font-size:10px;cursor:default">${FREQ[p.freq]} · <b${c.price!==FREQ_PRICE[p.freq]?' style="color:#e8a33d"':''}>${money(c.price)}</b></span>`+
     (p.start?`<span style="font-size:10px;color:var(--text3)">desde ${fdate(p.start)}</span>`:'')+
     (d!=null?`<span class="aa-chip on" style="padding:2px 8px;font-size:10px;cursor:default">${DOWN[d]}</span>`:'<span style="font-size:10px;color:#e8a33d;font-weight:800">sin día</span>');
 }
 function boxHtml(){
   const all=clients.filter(inBox);
-  const cand=clients.filter(c=>!c.deleted&&c.status==='activo'&&!(c.plan&&c.plan.freq)&&/mant/i.test(c.service||''));
+  const cand=clients.filter(c=>!c.deleted&&c.status==='activo'&&!(c.plan&&c.plan.freq)&&['mant','limpieza_mant'].includes(cpOrigenOf(c)));
   const zones=[...new Set(all.map(c=>c.zone||'—'))].sort();
   let list=all.filter(c=>(!MT.zone||(c.zone||'—')===MT.zone)&&(!MT.onlyNoDay||dowOf(c)==null));
   const noDay=all.filter(c=>dowOf(c)==null).length, plus=all.filter(cpIsPlus).length;
@@ -8872,7 +9048,7 @@ function boxHtml(){
   h+=`<div class="aa-sum" style="display:flex;align-items:center;gap:10px"><span style="flex:1">Valor por visita: Semanal <b>${money(FREQ_PRICE.weekly)}</b> · 15 días <b>${money(FREQ_PRICE.biweekly)}</b> · Mensual <b>${money(FREQ_PRICE.monthly)}</b>`+
     (mis.length?`<br><span class="aa-warn">${mis.length} cliente(s) tienen otro valor</span>`:'')+`</span>`+
     (mis.length?`<div class="aa-chip on" onclick="cpMantPrices()">Actualizar</div>`:'')+`</div>`;
-  if(cand.length) h+=`<div class="aa-sum" style="display:flex;align-items:center;gap:10px"><span style="flex:1">Hay <b>${cand.length}</b> clientes activos con servicio de mantenimiento que todavía no están en la bandeja.</span><div class="aa-chip on" onclick="cpMantImport()">Importar</div></div>`;
+  if(cand.length) h+=`<div class="aa-sum" style="display:flex;align-items:center;gap:10px"><span style="flex:1">Hay <b>${cand.length}</b> clientes activos con recorrido de mantenimiento que todavía no están en la bandeja (${cand.filter(c=>cpOrigenOf(c)==='mant').length} solo mantenimiento · ${cand.filter(c=>cpOrigenOf(c)==='limpieza_mant').length} limpieza inicial + mantenimiento).</span><div class="aa-chip on" onclick="cpMantImport()">Importar</div></div>`;
   h+=`<div class="aa-chips" style="margin-bottom:10px"><div class="aa-chip${MT.zone?'':' on'}" onclick="cpMantZone('')">Todas</div>`+
     zones.map(z=>`<div class="aa-chip${MT.zone===z?' on':''}" onclick="cpMantZone('${esc(z).replace(/'/g,'&#39;')}')">${esc(z)}</div>`).join('')+
     `<div class="aa-chip${MT.onlyNoDay?' on':''}" onclick="cpMantNoDay()">Solo sin día</div></div>`;
@@ -8900,11 +9076,12 @@ window.cpMantPrices=async function(){
   if(jobs.length){ const f=await uploadJobPrices(jobs); if(f) toast('⚠ '+f+' visitas se actualizarán en la nube cuando haya conexión'); }
 };
 window.cpMantImport=function(){
-  const cand=clients.filter(c=>!c.deleted&&c.status==='activo'&&!(c.plan&&c.plan.freq)&&/mant/i.test(c.service||''));
+  const cand=clients.filter(c=>!c.deleted&&c.status==='activo'&&!(c.plan&&c.plan.freq)&&['mant','limpieza_mant'].includes(cpOrigenOf(c)));
   if(!cand.length) return;
-  if(!confirm('Se van a cargar '+cand.length+' clientes a la bandeja (frecuencia según su servicio, sin día asignado). ¿Continuar?')) return;
+  const nM=cand.filter(c=>cpOrigenOf(c)==='mant').length, nL=cand.length-nM;
+  if(!confirm('Se van a cargar '+cand.length+' clientes a la bandeja:\n• '+nM+' solo mantenimiento\n• '+nL+' limpieza inicial + mantenimiento\n\nFrecuencia según su servicio (semanal si no dice otra), sin día asignado. No entran los de limpieza o reparación puntual. ¿Continuar?')) return;
   const jobs=[];
-  cand.forEach(c=>{ setPlan(c,{freq:/quinc/i.test(c.service||'')?'biweekly':'weekly'}); applyPrice(c).forEach(j=>jobs.push(j)); });
+  cand.forEach(c=>{ const o=cpOrigenOf(c); setPlan(c,{origen:o,freq:/quinc/i.test(c.service||'')?'biweekly':'weekly'}); applyPrice(c).forEach(j=>jobs.push(j)); });
   if(jobs.length) uploadJobPrices(jobs);
   cpMantRender(); toast('✓ '+cand.length+' clientes importados a la bandeja con su valor por visita');
 };
