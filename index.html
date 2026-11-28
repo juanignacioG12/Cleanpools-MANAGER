@@ -2341,7 +2341,24 @@ function statusBadge(st){
   if(st==='now')return '<span class="jcard-status st-now">En curso</span>';
   return '<span class="jcard-status st-pend">Pendiente</span>';
 }
+// ── Historial completo: la app solo traía los meses que se abrían, así que tras borrar datos las estadísticas
+// contaban solo lo cargado (ej. 36 limpiezas en vez de 68). Esto trae TODAS las visitas una vez por sesión. ──
+let _histLoaded=false, _histBusy=false, _histAt=0;
+async function syncHistoryAll(){
+  const {data:trabajos,error}=await sb.from('trabajos').select('*,asignaciones(user_id),clientes(*)');
+  if(error||!trabajos) throw (error||new Error('sin datos'));
+  const porFecha={}; trabajos.forEach(t=>{ (porFecha[t.fecha]=porFecha[t.fecha]||[]).push(t); });
+  Object.keys(porFecha).forEach(k=>_mergeTrabajosIntoSchedule(k,porFecha[k]));
+}
+function cpEnsureHistory(cb){
+  if(_histBusy||(_histLoaded&&Date.now()-_histAt<5*60*1000)) return;
+  if(typeof sb==='undefined'||!sb||!navigator.onLine){ _histLoaded=true; return; }   // sin conexión: se usa lo que hay guardado
+  _histBusy=true;
+  syncHistoryAll().then(()=>{ _histAt=Date.now(); }).catch(e=>{ console.warn('[historial]',e&&e.message||e); _histAt=Date.now(); })
+    .finally(()=>{ _histBusy=false; _histLoaded=true; _primCache=null; try{ (cb||renderToday)(); if(document.getElementById('pg-finanzas')?.classList.contains('on')) renderFinanzas(); if(document.getElementById('pg-informe')?.classList.contains('on')) renderInforme(); }catch(e){} });
+}
 function renderToday(){
+  cpEnsureHistory();
   renderDashboard();
   const jobs=jobsFor(TODAY_KEY);
   const total=jobs.reduce((a,j)=>a+jobIncome(j,j.client),0);
@@ -4476,6 +4493,7 @@ const infPct=(a,b)=>b>0?Math.round(a/b*100):0;
 
 let _primCache=null;
 function cpEsPrimeraVisita(e){
+  if(!_histLoaded) return false;   // todavía no se sabe cuál es la primera visita: no se adivina
   if(!_primCache){ _primCache={}; Object.keys(schedule).sort().forEach(k=>(schedule[k]||[]).forEach(j=>{ if(_primCache[j.clientId]==null) _primCache[j.clientId]=k; })); }
   const same=x=>x===e||(e.supabase_id&&x.supabase_id===e.supabase_id)||(e._lid!=null&&x._lid===e._lid);   // las listas trabajan con copias de la visita
   const k=e.dateKey||Object.keys(schedule).find(d=>(schedule[d]||[]).some(same));
@@ -4587,6 +4605,7 @@ function infLecturas(rows,mat){
 
 function renderInforme(){
   const box=document.getElementById('inf-body'); if(!box) return;
+  cpEnsureHistory();
   const from=INF_FROM, to=INF_TO;
   const rows=infRows(from,to);
   if(!rows.length){ box.innerHTML='<div class="inf-card"><div class="nodata" style="padding:10px 0">No hay trabajos completados en este período. A medida que marques tareas como completadas, el informe se arma solo.</div></div>'; return; }
@@ -4674,6 +4693,7 @@ function informeInit(){
 
 function renderFinanzas(){
   _primCache=null;   // se recalcula cuál es la primera visita de cada cliente
+  cpEnsureHistory();
   if(!document.getElementById('pg-finanzas').classList.contains('on')) return;
 
   const { from, to, label } = getFilterRange(finFilter);
