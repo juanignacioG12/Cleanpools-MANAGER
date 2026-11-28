@@ -3991,7 +3991,11 @@ function saveWork(){
   }
   const price=parseInt(document.getElementById('nw-price').value)||25000;
   const start=document.getElementById('nw-time-start').value||'09:00';
-  const end=document.getElementById('nw-time-end').value||'';
+  let end=document.getElementById('nw-time-end').value||'';
+  { // hora de fin inválida (vacía o anterior al inicio, p. ej. el "10:00" que quedaba de fábrica): se calcula según el servicio
+    const _m=x=>{const [a,b]=String(x).split(':').map(Number);return a*60+(b||0);};
+    if(!end||_m(end)<=_m(start)){ const mins=SERVICE_DURATIONS[svc]||30, t=(_m(start)+mins)%1440; end=pad2(Math.floor(t/60))+':'+pad2(t%60); }
+  }
   const notes=document.getElementById('nw-notes').value.trim();
 
   let dates=collectBaseDates();
@@ -8441,7 +8445,7 @@ function layoutDay(stops,cfg,busy){
   const base=(typeof baseLocation!=='undefined')?baseLocation:null;
   const anchored=stops.filter(s=>s.p.time).map(s=>({...s,start:toMin(s.p.time),dur:durationMin(s.c)})).sort((a,b)=>a.start-b.start);
   // horas fijas del plan + visitas ya agendadas que no se tocan: el resto se acomoda alrededor
-  const blockers=anchored.map(a=>({start:a.start,end:a.start+a.dur,pad:0})).concat((busy||[]).map(b=>({start:b.start,end:b.end,pad:cfg.buffer||0})));
+  const blockers=anchored.map(a=>({start:a.start,end:a.start+a.dur,pad:0})).concat((busy||[]).filter(b=>!b.free).map(b=>({start:b.start,end:b.end,pad:cfg.buffer||0})));
   const flexAll=stops.filter(s=>!s.p.time);
   const manual=flexAll.filter(s=>s.p.ord!=null).sort((a,b)=>a.p.ord-b.p.ord);
   const flex=manual.concat(orderRoute(flexAll.filter(s=>s.p.ord==null),base));
@@ -8506,7 +8510,9 @@ function busyFor(key,crew,inProp){
     if(ju.length&&ids.length&&!ju.some(u=>ids.includes(u))) return; // es de otra persona
     const s0=toMin(j.time); if(s0==null) return;
     const e0=toMin(j.endTime), dur=durationMin(jc);
-    out.push({start:s0,end:(e0!=null&&e0>s0)?e0:s0+dur,name:jc.n,maint:!!(jc.plan&&cpResolvePlan(jc).freq!=='none')});
+    // Una limpieza larga ya agendada NO te bloquea: queda tu compañero limpiando y vos seguís con los mantenimientos
+    const free=(typeof cpJobTipo==='function')&&cpJobTipo(j)==='limpieza';
+    out.push({start:s0,end:(e0!=null&&e0>s0)?e0:s0+dur,name:jc.n,maint:!!(jc.plan&&cpResolvePlan(jc).freq!=='none')&&!free,free});
   });
   return out.sort((a,b)=>a.start-b.start);
 }
@@ -8767,7 +8773,7 @@ function renderProposal(){
     const over=dayEnd(d)>endLim;
     const rows=d.crews.map(c=>
       (st.multiCrew?`<div class="aa-stop" style="background:var(--pdim);font-weight:800;color:var(--c6)">${esc(crewLabel(c.crew))} · ${c.stops.length} visitas · ${c.lay.km.toFixed(0)} km</div>`:'')+
-      c.lay.stops.map(s=>({k:'s',s,at:s.start})).concat((c.lay.busy||[]).map(b=>({k:'b',b,at:b.start}))).sort((x,y)=>x.at-y.at).map(it=>it.k==='b'?`<div class="aa-stop" style="opacity:.65;background:var(--pdim)"><span class="t">${fmt(it.b.start)}–${fmt(it.b.end)}</span><span class="n">⛔ ${esc(it.b.name)}</span><span class="z">ya agendado · no se toca</span></div>`:(s=>`<div class="aa-stop"><span class="t">${fmt(s.start)}–${fmt(s.end)}</span><span class="n">${esc(s.c.n)}</span>`+
+      c.lay.stops.map(s=>({k:'s',s,at:s.start})).concat((c.lay.busy||[]).map(b=>({k:'b',b,at:b.start}))).sort((x,y)=>x.at-y.at).map(it=>it.k==='b'?`<div class="aa-stop" style="opacity:.65;background:var(--pdim)"><span class="t">${fmt(it.b.start)}–${fmt(it.b.end)}</span><span class="n">${it.b.free?'👥':'⛔'} ${esc(it.b.name)}</span><span class="z">${it.b.free?'limpieza · queda tu compañero, no te bloquea':'ya agendado · no se toca'}</span></div>`:(s=>`<div class="aa-stop"><span class="t">${fmt(s.start)}–${fmt(s.end)}</span><span class="n">${esc(s.c.n)}</span>`+
         `<span class="z">${s.travel?'🚗 '+s.travel+'′ · ':''}${s.capFrom?'<span style="color:var(--c6);font-weight:800">⤵ por tope (era '+fromLbl(s.capFrom)+')</span> ':''}${s.job&&s.fromKey!==d.key?'<span style="color:var(--c6);font-weight:800">↪ desde '+fromLbl(s.fromKey)+'</span> ':''}${s.p.time?'⚓ ':''}${s.clash?'<span class="aa-warn">⚠ se pisa </span>':''}${hasGps(s.c)?'':'⚠ '}${esc(s.c.zone||'')}</span><span class="x" onclick="cpAaRemove(${i},${s.c.id})">✕</span></div>`)(it.s)).join('')
     ).join('');
     return `<details class="aa-day${d.on?'':' off'}"><summary><input type="checkbox" ${d.on?'checked':''} onclick="event.stopPropagation();cpAaToggle(${i})" style="margin:0">`+
