@@ -8210,12 +8210,13 @@ function durationMin(c){ return (typeof visitMinutes==='function')?visitMinutes(
 // ── TRASLADOS: tiempos reales por calle (OSRM / OpenStreetMap) con caché en el teléfono ──
 // Si el servicio no responde o no hay conexión, se estima: distancia en línea × 1,35 (calles) a 32 km/h.
 const TRAVEL_URL='https://router.project-osrm.org/table/v1/driving/';
-let TC={}, tcLoaded=false, tcDirty=false;
-async function tcLoad(){ if(tcLoaded) return; tcLoaded=true; try{ const v=await idbGet('travel_v1'); if(v&&typeof v==='object') TC=v; }catch(e){} }
+let TC={}, TD={}, tcLoaded=false, tcDirty=false;   // TC: minutos por calle · TD: metros por calle
+async function tcLoad(){ if(tcLoaded) return; tcLoaded=true; try{ const v=await idbGet('travel_v1'); if(v&&typeof v==='object') TC=v; const w=await idbGet('travel_d_v1'); if(w&&typeof w==='object') TD=w; }catch(e){} }
 function tcSave(){
   if(!tcDirty) return; tcDirty=false;
   const ks=Object.keys(TC); if(ks.length>40000) ks.slice(0,ks.length-40000).forEach(k=>delete TC[k]);
-  try{ idbSet('travel_v1',TC).catch(()=>{}); }catch(e){}
+  const kd=Object.keys(TD); if(kd.length>40000) kd.slice(0,kd.length-40000).forEach(k=>delete TD[k]);
+  try{ idbSet('travel_v1',TC).catch(()=>{}); idbSet('travel_d_v1',TD).catch(()=>{}); }catch(e){}
 }
 const pk4=p=>p[0].toFixed(4)+','+p[1].toFixed(4);          // ~11 m de precisión
 const tkey=(a,b)=>pk4(a)+'>'+pk4(b);
@@ -8224,15 +8225,20 @@ function travelBetween(a,b){
   const v=TC[tkey(a,b)];
   return v!=null?{min:v,real:true}:{min:estTravel(haversineKm(a,b)),real:false};
 }
+// kilómetros por calle (si no se conocen, línea recta × 1,35)
+function roadKm(a,b){
+  const m=TD[tkey(a,b)];
+  return m!=null?{km:m/1000,real:true}:{km:haversineKm(a,b)*1.35,real:false};
+}
 async function osrmTable(pts){
   const coords=pts.map(p=>p[1].toFixed(5)+','+p[0].toFixed(5)).join(';');
   const ctl=new AbortController(), to=setTimeout(()=>ctl.abort(),15000);
   try{
-    const r=await fetch(TRAVEL_URL+coords+'?annotations=duration',{signal:ctl.signal});
+    const r=await fetch(TRAVEL_URL+coords+'?annotations=duration,distance',{signal:ctl.signal});
     if(!r.ok) throw new Error('HTTP '+r.status);
     const d=await r.json();
     if(d.code!=='Ok'||!d.durations) throw new Error(d.code||'sin datos');
-    return d.durations;
+    return {dur:d.durations,dist:d.distances||null};
   } finally { clearTimeout(to); }
 }
 // Trae (y guarda) los tiempos entre TODOS los puntos que todavía no se conocen.
@@ -8241,7 +8247,7 @@ async function prefetchTravel(points,onProgress){
   await tcLoad();
   const seen=new Set(), U=[];
   points.forEach(p=>{ const k=pk4(p); if(!seen.has(k)){ seen.add(k); U.push(p); } });
-  const missing=(A,B)=>A.some(a=>B.some(b=>pk4(a)!==pk4(b)&&TC[tkey(a,b)]==null));
+  const missing=(A,B)=>A.some(a=>B.some(b=>pk4(a)!==pk4(b)&&(TC[tkey(a,b)]==null||TD[tkey(a,b)]==null)));
   const G=49, groups=[]; for(let i=0;i<U.length;i+=G) groups.push(U.slice(i,i+G));
   const jobs=[];
   for(let i=0;i<groups.length;i++) for(let j=i;j<groups.length;j++) if(missing(groups[i],groups[j])||missing(groups[j],groups[i])) jobs.push([i,j]);
@@ -8249,10 +8255,11 @@ async function prefetchTravel(points,onProgress){
   for(const [i,j] of jobs){
     const pts=i===j?groups[i]:groups[i].concat(groups[j]);
     try{
-      const D=await osrmTable(pts);
+      const R=await osrmTable(pts), D=R.dur;
       for(let x=0;x<pts.length;x++) for(let y=0;y<pts.length;y++){
         if(x===y||D[x][y]==null||pk4(pts[x])===pk4(pts[y])) continue;
         TC[tkey(pts[x],pts[y])]=Math.max(1,Math.round(D[x][y]/60)); tcDirty=true;
+        if(R.dist&&R.dist[x][y]!=null) TD[tkey(pts[x],pts[y])]=Math.round(R.dist[x][y]);
       }
       done++; if(onProgress) onProgress(done,jobs.length);
       if(done<jobs.length) await new Promise(r=>setTimeout(r,400)); // uso respetuoso del servicio gratuito
@@ -8394,7 +8401,8 @@ function orderRoute(stops,start){
   const P=g.map(s=>[s.c.lat,s.c.lng]), n=P.length;
   const sp=(start&&validCoord(start.lat,start.lng))?[start.lat,start.lng]:null;
   if(sp) P.push(sp);
-  const D=(a,b)=>haversineKm(P[a],P[b]);
+  // costo = minutos de manejo por calle (promedio ida y vuelta); si todavía no se calcularon, se estima
+  const D=(a,b)=>(travelBetween(P[a],P[b]).min+travelBetween(P[b],P[a]).min)/2;
   let first;
   if(sp) first=n; else{
     const cy=P.reduce((a,p)=>a+p[0],0)/n, cx=P.reduce((a,p)=>a+p[1],0)/n;
@@ -8419,8 +8427,13 @@ function orderRoute(stops,start){
 }
 function pathKm(list,start){
   let km=0,prev=(start&&validCoord(start.lat,start.lng))?[start.lat,start.lng]:null;
-  list.forEach(s=>{ if(!hasGps(s.c)) return; const pt=[s.c.lat,s.c.lng]; if(prev) km+=haversineKm(prev,pt); prev=pt; });
+  list.forEach(s=>{ if(!hasGps(s.c)) return; const pt=[s.c.lat,s.c.lng]; if(prev) km+=roadKm(prev,pt).km; prev=pt; });
   return km;
+}
+function pathMin(list,start){
+  let m=0,prev=(start&&validCoord(start.lat,start.lng))?[start.lat,start.lng]:null;
+  list.forEach(s=>{ if(!hasGps(s.c)) return; const pt=[s.c.lat,s.c.lng]; if(prev) m+=travelBetween(prev,pt).min; prev=pt; });
+  return m;
 }
 
 // ── horarios de un día (anclas con hora fija + resto escalonado) ──
@@ -8620,27 +8633,39 @@ function buildProposal(cfg){
     const wdOf=mon=>[0,1,2,3,4,5,6].map(i=>addDays(mon,i)).filter(d=>cfg.days.has(d.getDay())&&dkey(d)>=startKey&&dkey(d)<=endKey).map(dkey);
     const crewsAll=[...new Set(elig.map(x=>x.crew))];
     const pts=l=>l.filter(x=>hasGps(x.c)).map(x=>[x.c.lat,x.c.lng]);
+    // Reparto del exceso dentro de la MISMA semana: cada visita que sobra va al día con lugar donde
+    // quede más cerca de su zona (no solo al día vecino). Si todos los días están llenos, se supera
+    // el tope de forma pareja (siempre al día con menos visitas), nunca todo en un mismo día.
+    const dist=(x,c0)=>{ if(!hasGps(x.c)) return 50; if(!c0) return 6; return haversineKm([x.c.lat,x.c.lng],c0); };
     let guard=0, changed=true;
-    while(changed&&guard++<80){
+    while(changed&&guard++<400){
       changed=false;
       for(const crew of crewsAll){
-        for(const key of Object.keys(byDate).sort()){
-          const list=(byDate[key]||[]).filter(x=>x.crew===crew);
-          const over=list.length+maintBusy(key,crew)-cap;
-          if(over<=0) continue;
-          const movable=list.filter(x=>x.p.dow==null&&!x.p.time); // los fijados a mano no se mueven
+        const weeks=[...new Set(Object.keys(byDate).map(k=>dkey(mondayOf(pk(k)))))];
+        for(const mon of weeks){
+          const wd=wdOf(pk(mon));
+          const cnt=k=>(byDate[k]||[]).filter(x=>x.crew===crew).length+maintBusy(k,crew);
+          const src=wd.filter(k=>cnt(k)>cap).sort((a,b)=>cnt(b)-cnt(a))[0];
+          if(!src) continue;
+          const movable=(byDate[src]||[]).filter(x=>x.crew===crew&&x.p.dow==null&&!x.p.time); // los fijados a mano no se mueven
           if(!movable.length) continue;
-          const wd=wdOf(mondayOf(pk(key))), i=wd.indexOf(key);
-          let recv=(i>=0&&i+1<wd.length)?wd[i+1]:null;
-          if(recv==null&&i>0){ const pv=wd[i-1]; if((byDate[pv]||[]).filter(x=>x.crew===crew).length+maintBusy(pv,crew)<cap) recv=pv; }
-          if(recv==null) continue;
-          const rc=centroid(pts((byDate[recv]||[]).filter(x=>x.crew===crew))), oc=centroid(pts(list));
-          const score=x=>{ if(!hasGps(x.c)) return 1e6; const q=[x.c.lat,x.c.lng]; return rc?haversineKm(q,rc):(oc?-haversineKm(q,oc):0); };
-          movable.sort((a,b)=>score(a)-score(b)); // primero los más cercanos al día que recibe (el borde con la otra zona)
-          movable.slice(0,Math.min(over,movable.length)).forEach(x=>{
-            byDate[key]=byDate[key].filter(y=>y!==x);
-            (byDate[recv]=byDate[recv]||[]).push(Object.assign({},x,{capFrom:x.capFrom||key}));
+          const sc=cnt(src);
+          let room=wd.filter(k=>k!==src&&cnt(k)<cap);
+          let soft=false;
+          if(!room.length){ // todos al tope: se permite pasarse, repartiendo parejo
+            const mn=Math.min(...wd.filter(k=>k!==src).map(cnt));
+            room=wd.filter(k=>k!==src&&cnt(k)===mn&&mn+1<sc); soft=true;
+          }
+          if(!room.length) continue;
+          let best=null,bs=Infinity;
+          room.forEach(k=>{
+            const c0=centroid(pts((byDate[k]||[]).filter(x=>x.crew===crew)));
+            const gap=Math.abs(wd.indexOf(k)-wd.indexOf(src))*0.3+(soft?0:cnt(k)*0.01);
+            movable.forEach(x=>{ const s=dist(x,c0)+gap; if(s<bs){bs=s;best={x,k};} });
           });
+          if(!best) continue;
+          byDate[src]=byDate[src].filter(y=>y!==best.x);
+          (byDate[best.k]=byDate[best.k]||[]).push(Object.assign({},best.x,{capFrom:best.x.capFrom||src}));
           changed=true;
         }
       }
@@ -8735,7 +8760,7 @@ function renderProposal(){
     (st.noGps?`<br><span class="aa-warn">⚠ ${st.noGps} sin ubicación GPS: van al final del día sin optimizar</span>`:'')+
     (mixed?`<br><span class="aa-warn">⚠ ${mixed} día(s) mezclan zonas: no entraba cada zona en un solo día (revisá el equipo, los días de trabajo o la jornada).</span>`:'')+
     (st.capMoved?`<br><span style="color:var(--c6)">↪ ${st.capMoved} visita(s) pasaron al día siguiente por el tope de ${P.cfg.cap} (los clientes más cercanos a otra zona).</span>`:'')+
-    (st.capStuck?`<br><span class="aa-warn">⚠ ${st.capStuck} día(s) siguen pasando de ${P.cfg.cap}: no hay otro día con lugar esa semana, o están fijados a mano.</span>`:'')+
+    (st.capStuck?`<br><span class="aa-warn">⚠ ${st.capStuck} día(s) siguen pasando de ${P.cfg.cap}: todos los días de esa semana estaban al máximo (se superó el tope de forma pareja), o hay visitas fijadas a mano.</span>`:'')+
     (st.overDays?`<br><span class="aa-warn">⚠ ${st.overDays} días pasan de las ${P.cfg.endTime}: con esa carga no alcanza un solo equipo. Asigná responsables en el plan de los clientes, sumá días de trabajo o sacá visitas con ✕.</span>`:'')+`</div>`;
   if(!P.days.length) sum+='<div class="agenda-empty">No hay visitas para generar ni reorganizar en ese período. Revisá el plan de los clientes (frecuencia y día) o ampliá las semanas.</div>';
   const html=P.days.map((d,i)=>{
@@ -8859,7 +8884,7 @@ window.cpRetryPending=async function(){
 };
 window.addEventListener('online',()=>setTimeout(cpRetryPending,1500));
 
-window.cpOrderRoute=orderRoute; window.cpPathKm=pathKm;
+window.cpOrderRoute=orderRoute; window.cpPathKm=pathKm; window.cpPathMin=pathMin; window.cpRoadKm=(a,b)=>roadKm(a,b).km; window.cpTravelMin=(a,b)=>travelBetween(a,b).min;
 // botón en Agenda: solo para quien puede crear tareas
 function syncCta(){ const el=document.getElementById('cp-auto-cta'); if(el) el.style.display=(typeof canCreateTasks==='function'&&currentUser&&canCreateTasks())?'block':'none'; }
 const _showPage=window.showPage;
@@ -8917,7 +8942,7 @@ const inBox=c=>!c.deleted&&c.status==='activo'&&c.plan&&FREQ[c.plan.freq];
 const dowOf=c=>(c.plan&&(c.plan.dow===0||c.plan.dow))?Number(c.plan.dow):null;
 const fdate=k=>{if(!k)return '';const [y,m,d]=k.split('-').map(Number);return d+' '+MON[m-1];};
 const base=()=>(typeof baseLocation!=='undefined'&&baseLocation&&validCoord(baseLocation.lat,baseLocation.lng))?[baseLocation.lat,baseLocation.lng]:null;
-const dist=(a,c)=>(a&&hasGps(c))?haversineKm(a,[c.lat,c.lng]):null;
+const dist=(a,c)=>(a&&hasGps(c))?cpRoadKm(a,[c.lat,c.lng]):null;   // kilómetros por calle
 
 // ── subida diferida (agrupa cambios de orden/día) ──
 const dirty=new Set(); let tmr=null;
@@ -9099,12 +9124,13 @@ function planHtml(){
   let h=`<div class="aa-chips" style="margin-bottom:10px;flex-wrap:nowrap;overflow-x:auto">${chips}</div>`;
   const zs=[...new Set(list.map(c=>c.zone||'—'))];
   let km=0; if(list.length&&cpPathKm) km=cpPathKm(list.map(c=>({c})),b?{lat:b[0],lng:b[1]}:null);
-  h+=`<div class="aa-sum"><b>${DOWF[MT.day]}</b> · ${list.length} clientes${zs.length?' · '+zs.map(esc).join(', '):''}${list.length?` · ~${km.toFixed(0)} km`:''}</div>`;
+  const mn=(list.length&&cpPathMin)?cpPathMin(list.map(c=>({c})),b?{lat:b[0],lng:b[1]}:null):0;
+  h+=`<div class="aa-sum"><b>${DOWF[MT.day]}</b> · ${list.length} clientes${zs.length?' · '+zs.map(esc).join(', '):''}${list.length?` · ~${km.toFixed(0)} km por calle · ${Math.floor(mn/60)?Math.floor(mn/60)+' h ':''}${mn%60} min de manejo`:''}</div>`;
   h+=`<div class="aa-chips" style="margin-bottom:10px">`+
     `<div class="aa-chip on" onclick="cpPickOpen()">+ Agregar clientes</div>`+
-    (list.length>1?`<div class="aa-chip" onclick="cpMantSort('near')">↕ Cerca → lejos</div><div class="aa-chip" onclick="cpMantSort('far')">↕ Lejos → cerca</div>`:'')+`</div>`;
+    (list.length>1?`<div class="aa-chip" onclick="cpMantSort('near')">↕ Cerca → lejos</div><div class="aa-chip" onclick="cpMantSort('far')">↕ Lejos → cerca</div>`:'')+`</div>`+mapsButtons(list);
   if(list.length>1&&!b) h+=`<div class="aa-sum"><span class="aa-warn">⚠ Para ordenar por cercanía o lejanía necesito tu base.</span> <span class="aa-chip on" style="margin-left:6px" onclick="openBaseModal()">Definir base</span></div>`;
-  if(list.length>1) h+=`<div style="font-size:11px;color:var(--text3);margin-bottom:8px">Tocá 📍 en un cliente para salir desde él: el resto se ordena solo a partir de ese punto.</div>`;
+  if(list.length>1) h+=`<div style="font-size:11px;color:var(--text3);margin-bottom:8px">Tocá 📍 en un cliente para empezar por él: el resto se ordena solo, siguiendo siempre al más cercano por calle. También podés mover con ▲▼.</div>`;
   if(!list.length) h+='<div class="agenda-empty">Todavía no hay clientes en este día. Tocá “+ Agregar clientes” y elegí la zona.</div>';
   let prev=b;
   list.forEach((c,i)=>{
@@ -9120,19 +9146,43 @@ function planHtml(){
   return h;
 }
 window.cpMantDay=d=>{MT.day=d;cpMantRender();};
+// ── Google Maps: el recorrido completo en el orden del día (tramos de 10 paradas, el siguiente sale donde terminó el anterior) ──
+function mapsButtons(list){
+  const g=list.filter(hasGps); if(!g.length) return '';
+  const n=Math.ceil(g.length/10);
+  return `<div class="aa-chips" style="margin-bottom:10px">`+Array.from({length:n},(_,i)=>`<div class="aa-chip" onclick="cpMantMaps(${i})">🗺 ${n>1?'Tramo '+(i+1)+' ('+(i*10+1)+'–'+Math.min(g.length,(i+1)*10)+') en Google Maps':'Abrir recorrido en Google Maps'}</div>`).join('')+`</div>`;
+}
+window.cpMantMaps=function(part){
+  const g=dayClients(MT.day).filter(hasGps), b=base();
+  const seg=g.slice(part*10,part*10+10); if(!seg.length) return;
+  const org=part===0?b:(g[part*10-1]?[g[part*10-1].lat,g[part*10-1].lng]:null);
+  const dest=seg[seg.length-1], wp=seg.slice(0,-1).map(c=>c.lat+','+c.lng).join('|');
+  window.open('https://www.google.com/maps/dir/?api=1'+(org?'&origin='+org[0]+','+org[1]:'')+'&destination='+dest.lat+','+dest.lng+(wp?'&waypoints='+encodeURIComponent(wp):'')+'&travelmode=driving','_blank');
+};
+// trae los tiempos y distancias por calle de los clientes del día (queda guardado en el teléfono)
+async function roadsFor(list){
+  const pts=list.filter(hasGps).map(c=>[c.lat,c.lng]); const b=base(); if(b) pts.push(b);
+  if(pts.length<2||!window.cpPrefetchTravel) return true;
+  toast('⏳ Calculando calles reales…');
+  const r=await cpPrefetchTravel(pts);
+  if(!r.ok) toast('⚠ Sin conexión al mapa: ordené con tiempos estimados');
+  return r.ok;
+}
 function saveOrder(list){ list.forEach((c,i)=>{ if(!c.plan||c.plan.ord!==i) setPlan(c,{ord:i}); }); }
-window.cpMantSort=function(mode){
+window.cpMantSort=async function(mode){
   const b=base(); if(!b){toast('⚠ Definí tu base primero');return;}
   const list=dayClients(MT.day);
+  await roadsFor(list);
   list.sort((x,y)=>{
-    const dx=hasGps(x)?haversineKm(b,[x.lat,x.lng]):1e9, dy=hasGps(y)?haversineKm(b,[y.lat,y.lng]):1e9;
+    const dx=hasGps(x)?cpTravelMin(b,[x.lat,x.lng]):1e9, dy=hasGps(y)?cpTravelMin(b,[y.lat,y.lng]):1e9;
     return mode==='near'?dx-dy:(dx===1e9?1:dy===1e9?-1:dy-dx);
   });
   saveOrder(list); cpMantRender(); toast(mode==='near'?'Ordenado de más cerca a más lejos de tu base':'Ordenado de más lejos a más cerca de tu base');
 };
-window.cpMantFrom=function(id){
+window.cpMantFrom=async function(id){
   const list=dayClients(MT.day), first=list.find(c=>c.id===id); if(!first)return;
   if(!hasGps(first)){toast('⚠ Ese cliente no tiene ubicación GPS');return;}
+  await roadsFor(list);
   const rest=cpOrderRoute(list.filter(c=>c.id!==id).map(c=>({c})),{lat:first.lat,lng:first.lng}).map(s=>s.c);
   saveOrder([first].concat(rest)); cpMantRender(); toast('Ruta ordenada saliendo desde '+first.n);
 };
