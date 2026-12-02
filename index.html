@@ -4321,9 +4321,10 @@ function getFilterRange(f){
     case 'mes':    return { from: dkey(new Date(y,m,1)), to: dkey(new Date(y,m+1,0)), label: 'Este mes' };
     case 'mes-ant':return { from: dkey(new Date(y,m-1,1)), to: dkey(new Date(y,m,0)), label: 'Mes anterior' };
     case 'temp': {
-      // Temporada: oct → abr (Argentina)
-      const tempStart = m >= 9 ? new Date(y,9,1) : new Date(y-1,9,1);
-      return { from: dkey(tempStart), to: dkey(now), label: 'Temporada actual' };
+      // Temporada: del 14 de septiembre hasta el 30 de abril siguiente (antes arrancaba el 1 de octubre y dejaba afuera lo de septiembre)
+      const pasoInicio = (m>8)||(m===8&&now.getDate()>=14);
+      const ty = pasoInicio ? y : y-1;
+      return { from: dkey(new Date(ty,8,14)), to: dkey(new Date(ty+1,3,30)), label: 'Temporada '+ty+'/'+String(ty+1).slice(2) };
     }
     case 'anio':   return { from: dkey(new Date(y,0,1)), to: dkey(new Date(y,11,31)), label: 'Este año '+y };
     case 'todo':   return { from: '2000-01-01', to: '2099-12-31', label: 'Todo el historial' };
@@ -8351,6 +8352,11 @@ wrap.innerHTML=`
       <div class="mfield"><div class="mlabel">Margen extra entre visitas (min)</div><input class="minput" id="aa-buf" type="number" min="0" max="30" value="5" inputmode="numeric">
         <div style="font-size:10px;color:var(--text3);margin-top:4px">Se suma a cada traslado: estacionar, entrar al domicilio, guardar herramientas. Ponelo en 0 si no lo querés.</div></div>
       <div class="mfield"><div class="mlabel">Días de trabajo</div><div class="aa-chips" id="aa-days"></div></div>
+      <div class="mfield"><div class="mlabel">Zonas, días y zonas vecinas</div>
+        <div style="font-size:11px;color:var(--text3);margin-bottom:6px;line-height:1.4">Cada zona va entera en sus días. Si un día pasa del máximo, el sobrante se anexa al día de una zona <b>vecina</b>. Armá acá qué zonas pueden ir juntas.</div>
+        <div id="aa-zones"></div>
+        <div class="aa-chips"><div class="aa-chip" onclick="cpAaZRecalc()">↻ Recalcular días por tamaño</div></div>
+      </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text2);margin:2px 0 8px"><input type="checkbox" id="aa-lunch" checked style="margin:0"> Pausa de almuerzo 13:00–14:00</label>
       <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text2);margin:2px 0 12px"><input type="checkbox" id="aa-reorg" checked style="margin:3px 0 0"><span><b style="color:var(--c6)">Reorganizar también los mantenimientos ya agendados</b><br><span style="font-size:11px;color:var(--text3)">Las visitas pendientes de esas semanas se mueven al día que les toca según su zona y se reordenan por ruta. Las ya realizadas o en curso no se tocan.</span></span></label>
       <div style="font-size:11px;color:var(--text3);margin-bottom:12px">Usa la bandeja de mantenimientos y el planificador por día (día, frecuencia, inicio, orden, responsable). Lo que no tenga día fijo se agrupa por zona y se reparte parejo según el tiempo de la jornada; cada responsable se calcula por separado. Antes de guardar vas a ver la propuesta completa y podés ajustarla.</div>
@@ -8531,6 +8537,58 @@ window.cpPlanRead=function(prev){
   return out;
 };
 
+
+// ── zonas: días de cada zona y tabla de zonas vecinas (las arma el usuario) ──
+const CFG_ZONES='cp_aa_zonas_v1';
+let ZC={days:{},nb:{Pocito:['Rawson'],Rawson:['Pocito']}};
+function zLoad(){ try{ const z=JSON.parse(localStorage.getItem(CFG_ZONES)||'null'); if(z&&z.days&&z.nb) ZC=z; }catch(e){} }
+window.cpZLoad=zLoad;
+function zSave(){ try{localStorage.setItem(CFG_ZONES,JSON.stringify(ZC));}catch(e){} }
+function zoneLoads(){ const m={}; clients.forEach(c=>{ if(c.deleted||c.status!=='activo') return; if(cpResolvePlan(c).freq==='none') return; const z=c.zone||'—'; m[z]=(m[z]||0)+1; }); return m; }
+const zIsNb=(a,b)=>a===b||((ZC.nb[a]||[]).includes(b))||((ZC.nb[b]||[]).includes(a));
+// propuesta de días por zona: las zonas grandes toman varios días; las chicas se juntan con una vecina si entran, o toman un día libre
+function proposeZoneDays(loads,days,cap){
+  const zs=Object.keys(loads).sort((a,b)=>loads[b]-loads[a]);
+  const dl={}, dz={}; days.forEach(d=>{dl[d]=0;dz[d]=[];});
+  const out={}, compat=(d,z)=>dz[d].every(o=>zIsNb(z,o)), byLoad=a=>a.sort((p,q)=>dl[p]-dl[q])[0];
+  zs.forEach(z=>{
+    if(!days.length){ out[z]=[]; return; }
+    const L=loads[z]; const k=Math.min(days.length,Math.max(1,Math.round(L/cap))), per=L/k, picked=[];
+    for(let i=0;i<k;i++){
+      const free=days.filter(d=>!picked.includes(d)), empty=free.filter(d=>dz[d].length===0);
+      let d;
+      if(k===1){
+        const sh=free.filter(x=>dz[x].length&&compat(x,z)&&dl[x]+per<=cap).sort((a,b)=>dl[b]-dl[a])[0];
+        d=sh!=null?sh:(empty[0]!=null?empty[0]:(byLoad(free.filter(x=>compat(x,z)))??byLoad(free.slice())));
+      } else d=empty[0]!=null?empty[0]:(byLoad(free.filter(x=>compat(x,z)))??byLoad(free.slice()));
+      picked.push(d); dl[d]+=per; dz[d].push(z);
+    }
+    out[z]=picked.sort((a,b)=>((a+6)%7)-((b+6)%7));
+  });
+  return out;
+}
+let ZL=[];
+function renderZonePanel(force){
+  const box=document.getElementById('aa-zones'); if(!box) return;
+  const loads=zoneLoads(); ZL=Object.keys(loads).sort((a,b)=>loads[b]-loads[a]);
+  const days=[1,2,3,4,5,6,0].filter(d=>cfgDays.has(d));
+  if(force||ZL.some(z=>!(ZC.days[z]||[]).some(d=>cfgDays.has(d)))) { ZC.days=Object.assign({},ZC.days,proposeZoneDays(loads,days,Math.max(1,parseInt(document.getElementById('aa-cap').value)||12))); zSave(); }
+  if(!ZL.length){ box.innerHTML='<div style="font-size:12px;color:var(--text3)">No hay clientes en la bandeja de mantenimientos.</div>'; return; }
+  box.innerHTML=ZL.map((z,i)=>`<div style="border:1px solid var(--border);border-radius:12px;padding:8px 10px;margin-bottom:8px">
+    <div style="font-size:13px"><b>${esc(z)}</b> · ${loads[z]} cliente${loads[z]>1?'s':''}</div>
+    <div style="font-size:10px;color:var(--text3);margin:4px 0 2px">Días de esta zona</div>
+    <div class="aa-chips">${days.map(d=>`<div class="aa-chip${(ZC.days[z]||[]).includes(d)?' on':''}" onclick="cpAaZDay(${i},${d})">${DOWN[d]}</div>`).join('')}</div>
+    <div style="font-size:10px;color:var(--text3);margin:6px 0 2px">Vecinas: pueden sumarle sobrantes</div>
+    <div class="aa-chips">${ZL.filter(o=>o!==z).map(o=>`<div class="aa-chip${zIsNb(z,o)?' on':''}" onclick="cpAaZNb(${i},${ZL.indexOf(o)})">${esc(o)}</div>`).join('')}</div></div>`).join('');
+}
+window.cpAaZDay=function(i,d){ const z=ZL[i], a=ZC.days[z]||[]; ZC.days[z]=a.includes(d)?a.filter(x=>x!==d):[...a,d]; zSave(); renderZonePanel(); };
+window.cpAaZNb=function(i,j){
+  const a=ZL[i], b=ZL[j]; ZC.nb[a]=ZC.nb[a]||[]; ZC.nb[b]=ZC.nb[b]||[];
+  if(zIsNb(a,b)){ ZC.nb[a]=ZC.nb[a].filter(x=>x!==b); ZC.nb[b]=ZC.nb[b].filter(x=>x!==a); } else { ZC.nb[a].push(b); ZC.nb[b].push(a); }
+  zSave(); renderZonePanel();
+};
+window.cpAaZRecalc=function(){ renderZonePanel(true); toast('↻ Días recalculados por tamaño de zona'); };
+
 // ── configuración ──
 let cfgDays=new Set([1,2,3,4,5,6]);
 function loadCfg(){
@@ -8553,7 +8611,7 @@ function renderDayChips(){
   document.getElementById('aa-days').innerHTML=[1,2,3,4,5,6,0].map(d=>
     `<div class="aa-chip${cfgDays.has(d)?' on':''}" onclick="cpAaDay(${d})">${DOWN[d]}</div>`).join('');
 }
-window.cpAaDay=function(d){ if(cfgDays.has(d)){ if(cfgDays.size>1) cfgDays.delete(d); } else cfgDays.add(d); renderDayChips(); };
+window.cpAaDay=function(d){ if(cfgDays.has(d)){ if(cfgDays.size>1) cfgDays.delete(d); } else cfgDays.add(d); renderDayChips(); renderZonePanel(); };
 function readCfg(){
   return {
     start:pk(document.getElementById('aa-start').value||dkey(addDays(new Date(),1))),
@@ -8739,35 +8797,56 @@ function buildProposal(cfg){
     else if(!reorg&&x.anchor&&cfg.days.has(x.anchor.getDay())) x.dow=x.anchor.getDay();
     if(x.dow!=null){ const l=L(x.crew); l[x.dow]=(l[x.dow]||0)+x.w; placed(x); } else auto.push(x);
   });
-  // Reparto por ZONA: cada zona entera va junta en un día. Si una zona no entra en una jornada
-  // se parte en bloques de ~una jornada. Un bloque prefiere (1) un día donde ya está esa zona,
-  // (2) un día libre, (3) recién ahí mezclar, con el día de zona más cercana.
+  // ── Reparto por ZONA (estricto): primero cada zona se divide en los días que tiene asignados; recién después
+  // el sobrante (lo que pasa del tope) se anexa al día de una zona VECINA (tabla que define el usuario). Nunca a una zona no vecina.
+  const zName=c=>c.zone||'—';
+  const isNb=(a,b)=>a===b||((ZC.nb[a]||[]).includes(b))||((ZC.nb[b]||[]).includes(a));
   const byCrew={};
-  auto.forEach(x=>{((byCrew[x.crew]=byCrew[x.crew]||{})[x.c.zone||'—']=(byCrew[x.crew][x.c.zone||'—']||[])).push(x);});
+  auto.forEach(x=>{((byCrew[x.crew]=byCrew[x.crew]||{})[zName(x.c)]=(byCrew[x.crew][zName(x.c)]||[])).push(x);});
+  const loadsAll=zoneLoads(), capZ=Math.max(1,cfg.cap||12), daysArr=[1,2,3,4,5,6,0].filter(d=>cfg.days.has(d));
+  const fallbackDays=proposeZoneDays(loadsAll,daysArr,capZ);
+  const zoneDays=z=>{ const ds=(ZC.days[z]||[]).filter(d=>cfg.days.has(d)); return ds.length?ds:(fallbackDays[z]||[daysArr[0]]); };
   Object.entries(byCrew).forEach(([crew,zones])=>{
-    const l=L(crew), blocks=[];
+    const l=L(crew);
     Object.entries(zones).forEach(([z,list])=>{
-      const sorted=angleSort(list), W=sorted.reduce((a,x)=>a+x.w,0);
-      const n=Math.max(1,Math.ceil(W/capMin-1e-9)), per=W/n, parts=Array.from({length:n},()=>[]);
+      const ds=zoneDays(z), sorted=angleSort(list), W=sorted.reduce((a,x)=>a+x.w,0), per=W/ds.length;
       let acc=0;
-      sorted.forEach(x=>{ parts[Math.min(n-1,Math.floor((acc+x.w/2)/per))].push(x); acc+=x.w; });
-      parts.filter(pt=>pt.length).forEach(pt=>blocks.push({zone:z,list:pt,w:pt.reduce((a,x)=>a+x.w,0),cen:centroid(pt.filter(x=>hasGps(x.c)).map(x=>[x.c.lat,x.c.lng]))}));
-    });
-    blocks.sort((a,b)=>b.w-a.w);
-    blocks.forEach(blk=>{
-      let best=null,bs=Infinity;
-      [...cfg.days].forEach(d=>{
-        const st=DZ(crew,d), load=l[d]||0;
-        let sc;
-        if(st.zones.has(blk.zone)) sc=load/1000;                       // seguir con la misma zona
-        else if(st.zones.size===0) sc=100+load/1000;                    // día libre
-        else{ const cd=centroid(st.pts); const dist=(cd&&blk.cen)?haversineKm(cd,blk.cen):8; sc=1000+dist*10+st.zones.size*200; } // mezclar: la zona más cercana
-        if(load+blk.w>capMin+1e-9) sc+=100000+load;                     // solo si no hay otra salida
-        if(sc<bs){bs=sc;best=d;}
-      });
-      blk.list.forEach(x=>{ x.dow=best; l[best]+=x.w; placed(x); });
+      sorted.forEach(x=>{ const i=Math.min(ds.length-1,Math.floor((acc+x.w/2)/per)); x.dow=ds[i]; l[x.dow]=(l[x.dow]||0)+x.w; placed(x); acc+=x.w; });
     });
   });
+  // Sobrante: por día de la semana, lo que pasa del tope va al día de la zona vecina más cercana (solo si quedan con menos que el origen)
+  stats.capMoved=0; stats.capStuck=0;
+  const cap=cfg.cap||0;
+  if(cap>0){
+    const crewsAll=[...new Set(elig.map(x=>x.crew))];
+    crewsAll.forEach(crew=>{
+      const members=d=>elig.filter(x=>x.crew===crew&&x.dow===d);
+      let guard=0, changed=true;
+      while(changed&&guard++<400){
+        changed=false;
+        const cnt=d=>members(d).length;
+        const src=daysArr.filter(d=>cnt(d)>cap).sort((a,b)=>cnt(b)-cnt(a))[0];
+        if(src==null) break;
+        const mv=members(src).filter(x=>x.p.dow==null);     // los fijados a mano no se mueven
+        let best=null,bs=Infinity;
+        daysArr.filter(d=>d!==src&&cnt(d)+1<cnt(src)).forEach(d=>{
+          const mem=members(d); if(!mem.length) return;
+          const zs=new Set(mem.map(x=>zName(x.c)));
+          const cd=centroid(mem.filter(x=>hasGps(x.c)).map(x=>[x.c.lat,x.c.lng]));
+          mv.forEach(x=>{
+            const z=zName(x.c);
+            if(![...zs].every(o=>isNb(z,o))) return;          // nunca mezclar con una zona que no es vecina
+            const dist=(hasGps(x.c)&&cd)?haversineKm([x.c.lat,x.c.lng],cd):20;
+            const s=dist+cnt(d)*0.2;
+            if(s<bs){bs=s;best={x,d};}
+          });
+        });
+        if(!best) break;
+        best.x.dow=best.d; best.x.capFrom=DOWN[src]; changed=true;
+      }
+    });
+    elig.forEach(x=>{ if(x.capFrom) stats.capMoved++; });
+  }
   // fase para quincenales / 4 semanas sin antecedente: alternar para equilibrar
   const phaseCt={};
   elig.forEach(x=>{
@@ -8801,54 +8880,8 @@ function buildProposal(cfg){
   const inProp=new Set(); Object.values(byDate).forEach(l=>l.forEach(x=>{ if(x.job) inProp.add(x.job); }));
   const busyOf=(key,crew)=>busyFor(key,crew,inProp);
   const maintBusy=(key,crew)=>busyOf(key,crew).filter(b=>b.maint).length;
-  // TOPE de mantenimientos por día (por responsable): los que sobran y quedan más cerca de la zona
-  // del día siguiente pasan a ese día (si es el último día de la semana, al anterior si tiene lugar).
-  stats.capMoved=0; stats.capStuck=0;
-  const cap=cfg.cap||0;
-  if(cap>0){
-    const wdOf=mon=>[0,1,2,3,4,5,6].map(i=>addDays(mon,i)).filter(d=>cfg.days.has(d.getDay())&&dkey(d)>=startKey&&dkey(d)<=endKey).map(dkey);
-    const crewsAll=[...new Set(elig.map(x=>x.crew))];
-    const pts=l=>l.filter(x=>hasGps(x.c)).map(x=>[x.c.lat,x.c.lng]);
-    // Reparto del exceso dentro de la MISMA semana: cada visita que sobra va al día con lugar donde
-    // quede más cerca de su zona (no solo al día vecino). Si todos los días están llenos, se supera
-    // el tope de forma pareja (siempre al día con menos visitas), nunca todo en un mismo día.
-    const dist=(x,c0)=>{ if(!hasGps(x.c)) return 50; if(!c0) return 6; return haversineKm([x.c.lat,x.c.lng],c0); };
-    let guard=0, changed=true;
-    while(changed&&guard++<400){
-      changed=false;
-      for(const crew of crewsAll){
-        const weeks=[...new Set(Object.keys(byDate).map(k=>dkey(mondayOf(pk(k)))))];
-        for(const mon of weeks){
-          const wd=wdOf(pk(mon));
-          const cnt=k=>(byDate[k]||[]).filter(x=>x.crew===crew).length+maintBusy(k,crew);
-          const src=wd.filter(k=>cnt(k)>cap).sort((a,b)=>cnt(b)-cnt(a))[0];
-          if(!src) continue;
-          const movable=(byDate[src]||[]).filter(x=>x.crew===crew&&x.p.dow==null&&!x.p.time); // los fijados a mano no se mueven
-          if(!movable.length) continue;
-          const sc=cnt(src);
-          let room=wd.filter(k=>k!==src&&cnt(k)<cap);
-          let soft=false;
-          if(!room.length){ // todos al tope: se permite pasarse, repartiendo parejo
-            const mn=Math.min(...wd.filter(k=>k!==src).map(cnt));
-            room=wd.filter(k=>k!==src&&cnt(k)===mn&&mn+1<sc); soft=true;
-          }
-          if(!room.length) continue;
-          let best=null,bs=Infinity;
-          room.forEach(k=>{
-            const c0=centroid(pts((byDate[k]||[]).filter(x=>x.crew===crew)));
-            const gap=Math.abs(wd.indexOf(k)-wd.indexOf(src))*0.3+(soft?0:cnt(k)*0.01);
-            movable.forEach(x=>{ const s=dist(x,c0)+gap; if(s<bs){bs=s;best={x,k};} });
-          });
-          if(!best) continue;
-          byDate[src]=byDate[src].filter(y=>y!==best.x);
-          (byDate[best.k]=byDate[best.k]||[]).push(Object.assign({},best.x,{capFrom:best.x.capFrom||src}));
-          changed=true;
-        }
-      }
-    }
-    Object.values(byDate).forEach(l=>l.forEach(x=>{ if(x.capFrom) stats.capMoved++; }));
-    crewsAll.forEach(crew=>Object.keys(byDate).forEach(key=>{ if((byDate[key]||[]).filter(x=>x.crew===crew).length+maintBusy(key,crew)>cap) stats.capStuck++; }));
-  }
+  // cuántas fechas quedan por encima del tope (informativo: se permite pasarse)
+  { const cap2=cfg.cap||0; if(cap2>0){ const cr=[...new Set(elig.map(x=>x.crew))]; cr.forEach(crew=>Object.keys(byDate).forEach(key=>{ if((byDate[key]||[]).filter(x=>x.crew===crew).length+maintBusy(key,crew)>cap2) stats.capStuck++; })); } }
   const days=Object.keys(byDate).sort().filter(key=>byDate[key].length).map(key=>makeDay(key,byDate[key],cfg,busyOf));
   const crews=new Set(); days.forEach(d=>d.crews.forEach(c=>crews.add(c.crew)));
   stats.multiCrew=crews.size>1;
@@ -8874,7 +8907,7 @@ function showCfg(){
 }
 window.cpOpenAutoAgenda=async function(){
   if(!canCreateTasks()){ toast('⚠ Tu usuario no puede generar agenda'); return; }
-  loadCfg(); renderDayChips();
+  loadCfg(); zLoad(); renderDayChips(); renderZonePanel();
   const s=document.getElementById('aa-start'); if(!s.value||s.value<=TODAY_KEY) s.value=dkey(addDays(new Date(),1));
   showCfg(); openModal('autoagenda');
   cpRetryPending();
@@ -8905,7 +8938,8 @@ window.cpAaCalc=async function(){
 };
 const fromLbl=k=>{const d=pk(k);return d.getDate()+' '+MONTHN[d.getMonth()];};
 const zonesOf=d=>[...new Set(d.crews.flatMap(c=>c.stops.map(s=>s.c.zone||'—')))];
-const mixedDay=d=>d.crews.some(c=>new Set(c.stops.map(s=>s.c.zone||'—')).size>1);
+// día que mezcla zonas que NO son vecinas (las vecinas se mezclan a propósito para absorber el sobrante)
+const mixedDay=d=>d.crews.some(c=>{ const zs=[...new Set(c.stops.map(s=>s.c.zone||'—'))]; return zs.some((a,i)=>zs.slice(i+1).some(b=>!zIsNb(a,b))); });
 function crewLabel(crew){ if(!crew) return 'Sin responsable'; const r=resolveAssign(crew); return r.label||'Responsable'; }
 function renderProposal(){
   const P=PROP, prev=document.getElementById('aa-prev');
@@ -8934,9 +8968,9 @@ function renderProposal(){
     (st.leftover?`<br><span class="aa-warn">⚠ ${st.leftover} visita(s) pendiente(s) no encajan en el plan (ej. repetidas en la misma semana) y quedan como estaban</span>`:'')+
     (st.skipNone?` · ${st.skipNone} activos fuera de la bandeja (no se agendan)`:'')+
     (st.noGps?`<br><span class="aa-warn">⚠ ${st.noGps} sin ubicación GPS: van al final del día sin optimizar</span>`:'')+
-    (mixed?`<br><span class="aa-warn">⚠ ${mixed} día(s) mezclan zonas: no entraba cada zona en un solo día (revisá el equipo, los días de trabajo o la jornada).</span>`:'')+
-    (st.capMoved?`<br><span style="color:var(--c6)">↪ ${st.capMoved} visita(s) pasaron al día siguiente por el tope de ${P.cfg.cap} (los clientes más cercanos a otra zona).</span>`:'')+
-    (st.capStuck?`<br><span class="aa-warn">⚠ ${st.capStuck} día(s) siguen pasando de ${P.cfg.cap}: todos los días de esa semana estaban al máximo (se superó el tope de forma pareja), o hay visitas fijadas a mano.</span>`:'')+
+    (mixed?`<br><span class="aa-warn">⚠ ${mixed} día(s) mezclan zonas que no son vecinas según tu tabla (revisá los días de cada zona o la tabla de vecinas).</span>`:'')+
+    (st.capMoved?`<br><span style="color:var(--c6)">↪ ${st.capMoved} visita(s) pasaron al día de una zona vecina porque su día pasaba el tope de ${P.cfg.cap}.</span>`:'')+
+    (st.capStuck?`<br><span class="aa-warn">⚠ ${st.capStuck} día(s) pasan de ${P.cfg.cap}: se permite pasarse, y lo que sobra solo se anexa a zonas vecinas (revisá la tabla de vecinas si querés repartirlo más).</span>`:'')+
     (st.overDays?`<br><span class="aa-warn">⚠ ${st.overDays} días pasan de las ${P.cfg.endTime}: con esa carga no alcanza un solo equipo. Asigná responsables en el plan de los clientes, sumá días de trabajo o sacá visitas con ✕.</span>`:'')+`</div>`;
   if(!P.days.length) sum+='<div class="agenda-empty">No hay visitas para generar ni reorganizar en ese período. Revisá el plan de los clientes (frecuencia y día) o ampliá las semanas.</div>';
   const html=P.days.map((d,i)=>{
@@ -8944,7 +8978,7 @@ function renderProposal(){
     const rows=d.crews.map(c=>
       (st.multiCrew?`<div class="aa-stop" style="background:var(--pdim);font-weight:800;color:var(--c6)">${esc(crewLabel(c.crew))} · ${c.stops.length} visitas · ${c.lay.km.toFixed(0)} km</div>`:'')+
       c.lay.stops.map(s=>({k:'s',s,at:s.start})).concat((c.lay.busy||[]).map(b=>({k:'b',b,at:b.start}))).sort((x,y)=>x.at-y.at).map(it=>it.k==='b'?`<div class="aa-stop" style="opacity:.65;background:var(--pdim)"><span class="t">${fmt(it.b.start)}–${fmt(it.b.end)}</span><span class="n">${it.b.free?'👥':'⛔'} ${esc(it.b.name)}</span><span class="z">${it.b.free?'limpieza · queda tu compañero, no te bloquea':'ya agendado · no se toca'}</span></div>`:(s=>`<div class="aa-stop"><span class="t">${fmt(s.start)}–${fmt(s.end)}</span><span class="n">${esc(s.c.n)}</span>`+
-        `<span class="z">${s.travel?'🚗 '+s.travel+'′ · ':''}${s.capFrom?'<span style="color:var(--c6);font-weight:800">⤵ por tope (era '+fromLbl(s.capFrom)+')</span> ':''}${s.job&&s.fromKey!==d.key?'<span style="color:var(--c6);font-weight:800">↪ desde '+fromLbl(s.fromKey)+'</span> ':''}${s.p.time?'⚓ ':''}${s.clash?'<span class="aa-warn">⚠ se pisa </span>':''}${hasGps(s.c)?'':'⚠ '}${esc(s.c.zone||'')}</span><span class="x" onclick="cpAaRemove(${i},${s.c.id})">✕</span></div>`)(it.s)).join('')
+        `<span class="z">${s.travel?'🚗 '+s.travel+'′ · ':''}${s.capFrom?'<span style="color:var(--c6);font-weight:800">⤵ por tope (era '+s.capFrom+')</span> ':''}${s.job&&s.fromKey!==d.key?'<span style="color:var(--c6);font-weight:800">↪ desde '+fromLbl(s.fromKey)+'</span> ':''}${s.p.time?'⚓ ':''}${s.clash?'<span class="aa-warn">⚠ se pisa </span>':''}${hasGps(s.c)?'':'⚠ '}${esc(s.c.zone||'')}</span><span class="x" onclick="cpAaRemove(${i},${s.c.id})">✕</span></div>`)(it.s)).join('')
     ).join('');
     return `<details class="aa-day${d.on?'':' off'}"><summary><input type="checkbox" ${d.on?'checked':''} onclick="event.stopPropagation();cpAaToggle(${i})" style="margin:0">`+
       `<span style="text-transform:capitalize">${dayLabel(d.key)}</span>`+
