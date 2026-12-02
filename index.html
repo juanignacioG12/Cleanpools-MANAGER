@@ -1641,6 +1641,7 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
       <div class="cal-grid" id="cal-grid"></div>
       <div id="cp-auto-cta" style="display:none;padding:8px 0"><div class="bconfirm" style="text-align:center;padding:10px;border-radius:10px;font-size:12px;cursor:pointer" onclick="cpOpenAutoAgenda()">🗓 Generar agenda automática</div></div>
       <div class="agenda-date" id="agenda-date">—</div>
+      <div id="cp-swap-cta" style="display:none;padding:2px 0 8px"><div class="bcancel" style="text-align:center;padding:9px;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer" onclick="cpSwapOpen()">🔁 Intercambiar este día con otro</div></div>
       <div id="agenda-list"></div>
     </div>
 
@@ -3719,6 +3720,7 @@ function renderAgendaListPaint(key){
   if(dashAgDate) dashAgDate.textContent = dateTxt;
 
   const jobs=jobsFor(key);
+  const _sw=document.getElementById('cp-swap-cta'); if(_sw) _sw.style.display=canCreateTasks()?'block':'none';
   const el=document.getElementById('agenda-list');
   const dashEl=document.getElementById('dash-agenda-list');
   if(!jobs.length){
@@ -3930,6 +3932,47 @@ function saveResched(){
       });
   }
   asCtx=null;
+}
+// ── Intercambiar todas las visitas de dos días ──
+function cpSwapMovable(key){ return (schedule[key]||[]).filter(j=>j.status!=='done'); }
+function cpSwapOpen(){
+  if(!canCreateTasks()){ toast('⚠ Tu usuario no puede cambiar la agenda'); return; }
+  const a=selectedDate||TODAY_KEY; const [y,m,d]=a.split('-').map(Number);
+  document.getElementById('sw-a').value=a;
+  document.getElementById('sw-b').value=dkey(addDays(new Date(y,m-1,d),1));
+  cpSwapPreview(); openModal('swapday');
+}
+function cpSwapPreview(){
+  const a=document.getElementById('sw-a').value, b=document.getElementById('sw-b').value, el=document.getElementById('sw-prev'), go=document.getElementById('sw-go');
+  const ok=a&&b&&a!==b; if(go) go.style.opacity=ok?'1':'.4';
+  if(!ok){ el.textContent=a&&a===b?'⚠ Elegí dos días distintos':''; return; }
+  const na=cpSwapMovable(a).length, nb=cpSwapMovable(b).length;
+  el.innerHTML='📅 '+fmtAgendaDate(a)+': '+na+' visita(s) → '+fmtAgendaDate(b)+'<br>📅 '+fmtAgendaDate(b)+': '+nb+' visita(s) → '+fmtAgendaDate(a);
+}
+async function cpSwapDo(){
+  const a=document.getElementById('sw-a').value, b=document.getElementById('sw-b').value;
+  if(!a||!b||a===b){ toast('⚠ Elegí dos días distintos'); return; }
+  const ja=cpSwapMovable(a), jb=cpSwapMovable(b);
+  if(!ja.length&&!jb.length){ toast('Ninguno de los dos días tiene visitas para mover'); return; }
+  const moves=[]; // {e, to}
+  ja.forEach(e=>moves.push({e,from:a,to:b})); jb.forEach(e=>moves.push({e,from:b,to:a}));
+  // en memoria: sacar de un día y poner en el otro
+  moves.forEach(({e,from,to})=>{ const i=(schedule[from]||[]).indexOf(e); if(i>-1) schedule[from].splice(i,1); });
+  moves.forEach(({e,to})=>{ (schedule[to]=schedule[to]||[]).push(e); if(e.supabase_id) _borrandoAhora.add(e.supabase_id); });
+  dbSave(); closeModal('swapday');
+  if(typeof cpRepaintJobs==='function') cpRepaintJobs(selectedDate||a);
+  renderCalendar(); renderToday(); if(selectedDate) renderAgendaListPaint(selectedDate);
+  toast('🔁 '+fmtAgendaDate(a)+' ⇄ '+fmtAgendaDate(b)+' · '+moves.length+' visita(s)');
+  // nube: una actualización por día de destino (el horario no cambia)
+  const up=async(list,to)=>{
+    const ids=list.filter(m=>m.e.supabase_id).map(m=>m.e.supabase_id); if(!ids.length) return;
+    try{ const {error}=await sb.from('trabajos').update({fecha:to}).in('id',ids); if(error) throw error; }
+    catch(err){ list.filter(m=>m.e.supabase_id).forEach(m=>queueSync('reschedule',{supabaseId:m.e.supabase_id,newDate:to,newTime:m.e.time||''})); }
+  };
+  await Promise.all([up(moves.filter(m=>m.to===b),b),up(moves.filter(m=>m.to===a),a)]);
+  moves.forEach(m=>{ if(m.e.supabase_id) _borrandoAhora.delete(m.e.supabase_id); });
+  syncTrabajosForDate(a).then(()=>{ renderCalendar(); if(selectedDate===a) renderAgendaListPaint(a); }).catch(()=>{});
+  syncTrabajosForDate(b).then(()=>{ renderCalendar(); if(selectedDate===b) renderAgendaListPaint(b); }).catch(()=>{});
 }
 function asNotes(){
   if(!asCtx)return;
@@ -8264,6 +8307,21 @@ function exportToGoogleCalendar(dateKey){
 </div>
 
 <!-- RESCHEDULE MODAL -->
+<div class="modal-overlay" id="modal-swapday" onclick="if(event.target===this)closeModal('swapday')">
+  <div class="modal-box">
+    <div class="mhandle"></div>
+    <div class="mtitle">Intercambiar días</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:10px">Todas las visitas de un día pasan al otro y viceversa. Cada visita conserva su horario. Las ya completadas no se mueven.</div>
+    <div class="mfield"><div class="mlabel">Día A</div><input class="minput" id="sw-a" type="date" onchange="cpSwapPreview()"></div>
+    <div class="mfield"><div class="mlabel">Día B</div><input class="minput" id="sw-b" type="date" onchange="cpSwapPreview()"></div>
+    <div id="sw-prev" style="font-size:12px;font-weight:700;margin:4px 0 10px"></div>
+    <div class="mactions">
+      <div class="bcancel" onclick="closeModal('swapday')">Cancelar</div>
+      <div class="bconfirm" id="sw-go" onclick="cpSwapDo()">Intercambiar ⇄</div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-resched" onclick="if(event.target===this)closeModal('resched')">
   <div class="modal-box">
     <div class="mhandle"></div>
