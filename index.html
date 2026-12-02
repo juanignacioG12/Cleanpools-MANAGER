@@ -261,6 +261,8 @@ html,body{height:100%;overflow:hidden;background:#001D39;color:var(--text);font-
 .rs-btns{display:flex;flex-direction:column;gap:4px;flex-shrink:0}
 .rs-btns .pin-b,.rs-btns .wa-b{align-self:auto;padding:4px 6px;font-size:14px}
 .wa-b{flex-shrink:0;align-self:center;padding:6px 7px;font-size:15px;line-height:1;cursor:pointer;border-radius:9px;background:rgba(37,211,102,.15)}
+.dur-b{display:inline-block;font-size:10px;font-weight:800;padding:1px 6px;border-radius:7px;background:rgba(255,255,255,.07);color:var(--text2,var(--text));cursor:pointer}
+.dur-b.on{background:rgba(251,191,36,.22);color:var(--amber,#f59e0b)}
 .rs-wa{font-size:10px;font-weight:700;margin-top:2px;color:#25d366}
 .rs-wa.warn{color:var(--amber,#f59e0b)}
 .pin-b{flex-shrink:0;align-self:center;padding:6px 7px;font-size:15px;line-height:1;opacity:.3;cursor:pointer;border-radius:9px;filter:grayscale(1)}
@@ -3063,6 +3065,23 @@ function cpWaMsgToggle(){
 function cpWaMsgSave(v){ try{ localStorage.setItem('cp_wa_tpl_v1',v||WA_DEF); }catch(e){} toast('✏ Mensaje guardado'); }
 function cpWaMsgReset(){ try{ localStorage.removeItem('cp_wa_tpl_v1'); }catch(e){} document.getElementById('wa-msg').value=WA_DEF; toast('Mensaje restaurado'); }
 
+function cpEditDur(id){
+  const c=clients.find(x=>String(x.id)===String(id)); if(!c) return;
+  const def=SERVICE_DURATIONS['Mantenimiento'];
+  const cur=visitMinutes(c);
+  const v=prompt('¿Cuántos minutos te llevás en '+c.n+'? (vacío = '+def+')',String(cur));
+  if(v===null) return;
+  const n=parseInt(String(v).replace(/\D/g,''));
+  if(v.trim()!==''&&!(n>=1&&n<=720)){ toast('⚠ Poné un número de minutos entre 1 y 720'); return; }
+  cpSetDur(id,v.trim()===''?0:n);
+  toast('⏱ '+c.n+': '+visitMinutes(c)+' min');
+  renderRoute();
+}
+function durChip(cl){
+  const m=visitMinutes(cl), custom=!!(cl.plan&&Number(cl.plan.dur)>0);
+  return `<span class="dur-b${custom?' on':''}" onclick="event.stopPropagation();cpEditDur('${cl.id}')" title="Tocá para cambiar cuánto te llevás en este cliente">⏱ ${m}′</span>`;
+}
+
 function sortRoute(mode){
   routeSortMode = mode;
   document.querySelectorAll('.sort-opt').forEach(el=>el.classList.remove('on'));
@@ -3296,6 +3315,7 @@ function renderRoute(){
         <div class="rtags">
           <span class="tag ${isLimpieza?'tl':'tm'}">${cpJobSvc(j,cl)}</span>
           <span class="rkm">↔ ${distTxt}</span>
+          ${durChip(cl)}
           ${statusBadge(j.status)}
         </div>
         <a class="nav-btn" href="javascript:void(0)" onclick="event.stopPropagation();goNavigate(${cl.lat},${cl.lng})">
@@ -3396,7 +3416,7 @@ function generarRecorrido(quiet){
         <div class="rs-num">${i+1}</div>
         <div class="rs-info">
           <div class="rs-name${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)}</div>
-          <div class="rs-detail">${cl.address||cl.zone} · <b style="color:var(--text)">llega ${_hm(etasR[i])}</b> · ${cpJobSvc(j,cl)}</div>
+          <div class="rs-detail">${cl.address||cl.zone} · <b style="color:var(--text)">llega ${_hm(etasR[i])}</b> · ${durChip(cl)} · ${cpJobSvc(j,cl)}</div>
           ${st?`<div class="rs-wa${st.w?' warn':''}">${st.t}</div>`:''}
         </div>
         <div class="rs-btns"><div class="wa-b" onclick="event.stopPropagation();cpWaOne(${i})" title="Avisar su hora por WhatsApp">📲</div>
@@ -4122,6 +4142,8 @@ function nwClientPick(){
 const SERVICE_DURATIONS = { 'Mantenimiento':30, 'Limpieza profunda':300, 'Servicio de filtrado':60 };
 // Minutos de trabajo de una visita según el servicio del cliente (ej. "Mant. semanal" → 30)
 function visitMinutes(c){
+  const own=c&&c.plan?Number(c.plan.dur):0;      // tiempo propio de ese cliente (lo edita el usuario)
+  if(own>0) return own;
   const s=((c&&c.service)||'').toLowerCase();
   if(/mant/.test(s)) return SERVICE_DURATIONS['Mantenimiento'];
   if(/profunda|limpieza/.test(s)) return SERVICE_DURATIONS['Limpieza profunda'];
@@ -9364,6 +9386,13 @@ function persist(c){
   },1500);
 }
 function setPlan(c,patch){ c.plan=Object.assign({},c.plan||{},patch); persist(c); }
+// cuánto te llevás en un cliente: vacío/0 = el de siempre (mantenimiento 30 min)
+window.cpSetDur=function(id,min){
+  const c=clients.find(x=>String(x.id)===String(id)); if(!c) return false;
+  const p=Object.assign({},c.plan||{});
+  if(min>0) p.dur=Math.round(min); else delete p.dur;
+  c.plan=p; persist(c); return true;
+};
 
 // ── modal: nuevo / editar mantenimiento ──
 const wrap=document.createElement('div');
