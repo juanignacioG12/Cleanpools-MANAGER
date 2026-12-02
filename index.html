@@ -9019,6 +9019,8 @@ function weekHasJob(c,d,relSet){
   for(let i=0;i<7;i++){ const k=dkey(addDays(m,i)); if((schedule[k]||[]).some(e=>e.clientId===c.id&&!(relSet&&relSet.has(e)))) return true; }
   return false;
 }
+// Clientes a esta distancia o menos (en metros) viven pegados: van SIEMPRE el mismo día
+const NEAR_M=300;
 function angleSort(list){
   const g=list.filter(x=>hasGps(x.c)), ng=list.filter(x=>!hasGps(x.c));
   if(g.length>2){
@@ -9096,8 +9098,33 @@ function buildProposal(cfg){
   elig.forEach(x=>{
     if(x.p.dow!=null) x.dow=x.p.dow;
     else if(!reorg&&x.anchor&&cfg.days.has(x.anchor.getDay())) x.dow=x.anchor.getDay();
-    if(x.dow!=null){ const l=L(x.crew); l[x.dow]=(l[x.dow]||0)+x.w; placed(x); } else auto.push(x);
   });
+  // ── Vecinos pegados (≤ NEAR_M): se agrupan y comparten día, sin importar zona ni día habitual ──
+  stats.nearGroups=0; stats.nearMoved=0; stats.nearSplit=[];
+  { const par=elig.map((_,i)=>i), find=i=>{ while(par[i]!==i){ par[i]=par[par[i]]; i=par[i]; } return i; };
+    for(let i=0;i<elig.length;i++){ if(!hasGps(elig[i].c)) continue;
+      for(let j=i+1;j<elig.length;j++){
+        if(elig[j].crew!==elig[i].crew||!hasGps(elig[j].c)) continue;
+        if(haversineKm([elig[i].c.lat,elig[i].c.lng],[elig[j].c.lat,elig[j].c.lng])*1000<=NEAR_M) par[find(j)]=find(i);
+      } }
+    const groups={}; elig.forEach((x,i)=>{ if(hasGps(x.c)) (groups[find(i)]=groups[find(i)]||[]).push(x); });
+    Object.values(groups).forEach((g,gi)=>{
+      if(g.length<2) return; stats.nearGroups++;
+      g.forEach(x=>{ x.cl='g'+gi; x.grp=g; });
+      const manual=g.filter(x=>x.p.dow!=null); let dow=null;
+      if(manual.length){ dow=manual[0].p.dow; if(manual.some(m=>m.p.dow!==dow)) stats.nearSplit.push(g.map(m=>m.c.n)); }
+      else{
+        const cnt={}; g.forEach(x=>{ if(x.dow!=null) cnt[x.dow]=(cnt[x.dow]||0)+1; });
+        const z=g[0].c.zone||'—'; let bs=-1;
+        Object.keys(cnt).forEach(k=>{ k=+k;
+          const real=g.some(x=>x.dow===k&&x.anchor&&x.sd&&x.anchor.getTime()!==x.sd.getTime());
+          const sc=cnt[k]*10+(((ZC.days[z]||[]).includes(k))?5:0)+(real?1:0);
+          if(sc>bs){ bs=sc; dow=k; } });
+      }
+      if(dow!=null) g.forEach(x=>{ if(x.p.dow==null&&x.dow!==dow){ x.dow=dow; stats.nearMoved++; } });
+    });
+  }
+  elig.forEach(x=>{ if(x.dow!=null){ const l=L(x.crew); l[x.dow]=(l[x.dow]||0)+x.w; placed(x); } else auto.push(x); });
   // ── Reparto por ZONA (estricto): primero cada zona se divide en los días que tiene asignados; recién después
   // el sobrante (lo que pasa del tope) se anexa al día de una zona VECINA (tabla que define el usuario). Nunca a una zona no vecina.
   const zName=c=>c.zone||'—';
@@ -9107,12 +9134,18 @@ function buildProposal(cfg){
   const loadsAll=zoneLoads(), capZ=Math.max(1,cfg.cap||12), daysArr=[1,2,3,4,5,6,0].filter(d=>cfg.days.has(d));
   const fallbackDays=proposeZoneDays(loadsAll,daysArr,capZ);
   const zoneDays=z=>{ const ds=(ZC.days[z]||[]).filter(d=>cfg.days.has(d)); return ds.length?ds:(fallbackDays[z]||[daysArr[0]]); };
+  const decided=new Map();
   Object.entries(byCrew).forEach(([crew,zones])=>{
     const l=L(crew);
     Object.entries(zones).forEach(([z,list])=>{
       const ds=zoneDays(z), sorted=angleSort(list), W=sorted.reduce((a,x)=>a+x.w,0), per=W/ds.length;
       let acc=0;
-      sorted.forEach(x=>{ const i=Math.min(ds.length-1,Math.floor((acc+x.w/2)/per)); x.dow=ds[i]; l[x.dow]=(l[x.dow]||0)+x.w; placed(x); acc+=x.w; });
+      sorted.forEach(x=>{
+        if(x.cl!=null&&decided.has(x.cl)){ x.dow=decided.get(x.cl); l[x.dow]=(l[x.dow]||0)+x.w; placed(x); acc+=x.w; return; }   // su vecino pegado ya tiene día
+        const uw=x.cl!=null?x.grp.filter(m=>m.dow==null).reduce((a,m)=>a+m.w,0):x.w;
+        const i=Math.min(ds.length-1,Math.floor((acc+uw/2)/per)); x.dow=ds[i];
+        if(x.cl!=null) decided.set(x.cl,x.dow);
+        l[x.dow]=(l[x.dow]||0)+x.w; placed(x); acc+=x.w; });
     });
   });
   // Sobrante: por día de la semana, lo que pasa del tope va al día de la zona vecina más cercana (solo si quedan con menos que el origen)
@@ -9128,22 +9161,23 @@ function buildProposal(cfg){
         const cnt=d=>members(d).length;
         const src=daysArr.filter(d=>cnt(d)>cap).sort((a,b)=>cnt(b)-cnt(a))[0];
         if(src==null) break;
-        const mv=members(src).filter(x=>x.p.dow==null);     // los fijados a mano no se mueven
+        const mv=members(src).filter(x=>x.p.dow==null&&(!x.grp||x.grp.every(m=>m.p.dow==null)));     // los fijados a mano no se mueven (ni sus vecinos pegados)
         let best=null,bs=Infinity;
         daysArr.filter(d=>d!==src&&cnt(d)+1<cnt(src)).forEach(d=>{
           const mem=members(d); if(!mem.length) return;
           const zs=new Set(mem.map(x=>zName(x.c)));
           const cd=centroid(mem.filter(x=>hasGps(x.c)).map(x=>[x.c.lat,x.c.lng]));
           mv.forEach(x=>{
-            const z=zName(x.c);
-            if(![...zs].every(o=>isNb(z,o))) return;          // nunca mezclar con una zona que no es vecina
+            const z=zName(x.c), unit=x.grp?x.grp.filter(m=>m.dow===src):[x];
+            if(cnt(d)+unit.length>=cnt(src)+0&&unit.length>1) return;   // el grupo pegado se mueve entero: solo si el destino queda con menos
+            if(!unit.every(m=>[...zs].every(o=>isNb(zName(m.c),o)))) return;          // nunca mezclar con una zona que no es vecina
             const dist=(hasGps(x.c)&&cd)?haversineKm([x.c.lat,x.c.lng],cd):20;
             const s=dist+cnt(d)*0.2;
             if(s<bs){bs=s;best={x,d};}
           });
         });
         if(!best) break;
-        best.x.dow=best.d; best.x.capFrom=DOWN[src]; changed=true;
+        (best.x.grp?best.x.grp.filter(m=>m.dow===src):[best.x]).forEach(m=>{ m.dow=best.d; m.capFrom=DOWN[src]; }); changed=true;
       }
     });
     elig.forEach(x=>{ if(x.capFrom) stats.capMoved++; });
@@ -9270,6 +9304,8 @@ function renderProposal(){
     (st.skipNone?` · ${st.skipNone} activos fuera de la bandeja (no se agendan)`:'')+
     (st.noGps?`<br><span class="aa-warn">⚠ ${st.noGps} sin ubicación GPS: van al final del día sin optimizar</span>`:'')+
     (mixed?`<br><span class="aa-warn">⚠ ${mixed} día(s) mezclan zonas que no son vecinas según tu tabla (revisá los días de cada zona o la tabla de vecinas).</span>`:'')+
+    (st.nearMoved?`<br><span style="color:var(--c6)">📍 ${st.nearMoved} cliente(s) se juntaron con vecinos a menos de ${NEAR_M} m para ir el mismo día.</span>`:'')+
+    ((st.nearSplit||[]).length?`<br><span class="aa-warn">⚠ Estos vecinos pegados tienen día fijo distinto (elegido por vos): ${st.nearSplit.map(g=>g.join(' + ')).join(' · ')}.</span>`:'')+
     (st.capMoved?`<br><span style="color:var(--c6)">↪ ${st.capMoved} visita(s) pasaron al día de una zona vecina porque su día pasaba el tope de ${P.cfg.cap}.</span>`:'')+
     (st.capStuck?`<br><span class="aa-warn">⚠ ${st.capStuck} día(s) pasan de ${P.cfg.cap}: se permite pasarse, y lo que sobra solo se anexa a zonas vecinas (revisá la tabla de vecinas si querés repartirlo más).</span>`:'')+
     (st.overDays?`<br><span class="aa-warn">⚠ ${st.overDays} días pasan de las ${P.cfg.endTime}: con esa carga no alcanza un solo equipo. Asigná responsables en el plan de los clientes, sumá días de trabajo o sacá visitas con ✕.</span>`:'')+`</div>`;
