@@ -253,6 +253,16 @@ html,body{height:100%;overflow:hidden;background:#001D39;color:var(--text);font-
 .tl{background:rgba(123,189,232,.15);color:var(--c6)}
 .rkm{font-size:9px;color:var(--text3);padding:2px 4px}
 .rp{font-size:12px;font-weight:800;color:var(--c6);flex-shrink:0}
+.eta-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:2px 2px 10px}
+.eta-start{font-size:12px;font-weight:700;color:var(--text2,var(--text));display:flex;align-items:center;gap:6px}
+.eta-start input{background:var(--card2,rgba(255,255,255,.06));color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 6px;font-size:13px;font-family:inherit}
+.eta-btn{font-size:12px;font-weight:800;padding:7px 11px;border-radius:10px;background:rgba(37,211,102,.18);color:#25d366;border:1px solid rgba(37,211,102,.35);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.eta-btn.alt{background:rgba(255,255,255,.05);color:var(--text2,var(--text));border-color:var(--border)}
+.rs-btns{display:flex;flex-direction:column;gap:4px;flex-shrink:0}
+.rs-btns .pin-b,.rs-btns .wa-b{align-self:auto;padding:4px 6px;font-size:14px}
+.wa-b{flex-shrink:0;align-self:center;padding:6px 7px;font-size:15px;line-height:1;cursor:pointer;border-radius:9px;background:rgba(37,211,102,.15)}
+.rs-wa{font-size:10px;font-weight:700;margin-top:2px;color:#25d366}
+.rs-wa.warn{color:var(--amber,#f59e0b)}
 .pin-b{flex-shrink:0;align-self:center;padding:6px 7px;font-size:15px;line-height:1;opacity:.3;cursor:pointer;border-radius:9px;filter:grayscale(1)}
 .pin-b.on{opacity:1;filter:none;background:rgba(251,191,36,.22)}
 
@@ -1449,6 +1459,15 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
       <div class="dgrid">
       <div id="recorrido-panel" class="dsec" style="display:none">
         <div class="slabel" style="padding-top:4px">Recorrido generado</div>
+        <div class="eta-bar">
+          <label class="eta-start">🕗 Salgo a las <input type="time" id="route-start" onchange="cpSetRouteStart(this.value)"></label>
+          <div class="eta-btn" id="wa-all" onclick="cpWaAll()">📲 Avisar a todos</div>
+          <div class="eta-btn alt" onclick="cpWaMsgToggle()">✏ Mensaje</div>
+        </div>
+        <div id="wa-msg-box" style="display:none;padding:0 2px 10px">
+          <textarea id="wa-msg" rows="4" onchange="cpWaMsgSave(this.value)" style="width:100%;box-sizing:border-box;background:var(--card2,rgba(255,255,255,.05));color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px;font-size:12px;font-family:inherit"></textarea>
+          <div style="font-size:10px;color:var(--text3);margin-top:3px">Podés usar <b>{nombre}</b> <b>{hora}</b> <b>{cuando}</b>. La hora va redondeada a 15 min. <span style="color:var(--c6);cursor:pointer;font-weight:700" onclick="cpWaMsgReset()">Restaurar</span></div>
+        </div>
         <div class="recorrido-card">
           <div id="recorrido-stops"></div>
           <div class="recorrido-summary">
@@ -2951,6 +2970,99 @@ function ensureRoadsRoute(jobs,basePt){
   cpPrefetchTravel(pts).then(()=>{ if(routeDate===day) renderRoute(); }).catch(()=>{});
 }
 
+// ── Horas de llegada y aviso por WhatsApp ──
+const WA_DEF='Hola {nombre}! Soy de Cleanpools 🏊 {cuando} pasamos a hacer el mantenimiento de tu pileta, aproximadamente a las {hora}. Si hay algún cambio te aviso. ¡Gracias!';
+function cpRouteStart(){ try{ return localStorage.getItem('cp_route_start_v1')||'08:00'; }catch(e){ return '08:00'; } }
+function cpSetRouteStart(v){ if(!/^\d\d:\d\d$/.test(v||'')) return; try{ localStorage.setItem('cp_route_start_v1',v); }catch(e){} renderRoute(); }
+function _hm(m){ m=((Math.round(m)%1440)+1440)%1440; return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'); }
+function _r15(m){ return Math.round(m/15)*15; }
+// minuto de llegada a cada parada, en el orden en que están: salida + traslado por calle + lo que dura cada visita
+function routeEtas(jobs){
+  const base=baseLocation||ZONE_CENTERS['Capital'], basePt=[base.lat||base[0],base.lng||base[1]];
+  const [hh,mm]=cpRouteStart().split(':').map(Number); let t=hh*60+mm, prev=basePt;
+  return jobs.map(j=>{
+    const cl=j.client;
+    if(validCoord(cl.lat,cl.lng)){ const pt=[cl.lat,cl.lng]; t+=window.cpTravelMin?cpTravelMin(prev,pt):Math.round(haversineKm(prev,pt)*1.35/32*60); prev=pt; }
+    else t+=10;
+    const arr=t; t+=visitMinutes(cl); return arr;
+  });
+}
+let waSent={};
+try{ waSent=JSON.parse(localStorage.getItem('cp_wa_sent_v1')||'{}')||{}; }catch(e){ waSent={}; }
+function saveWaSent(){ try{ const ks=Object.keys(waSent).sort(); while(ks.length>30) delete waSent[ks.shift()]; localStorage.setItem('cp_wa_sent_v1',JSON.stringify(waSent)); }catch(e){} }
+function waStatus(j,eta){
+  const s=(waSent[routeDate]||{})[String(j.clientId)]; if(!s) return '';
+  const now=_hm(_r15(eta));
+  return s===now?{t:'✅ Avisado '+s,w:false}:{t:'⚠ Avisado '+s+' · ahora '+now+' · reenviá',w:true};
+}
+// teléfono argentino → formato de WhatsApp (549 + código de área + número, sin 0 ni 15)
+function waPhone(raw){
+  let d=String(raw||'').replace(/\D/g,''); if(!d) return '';
+  d=d.replace(/^00/,'');
+  if(d.startsWith('54')){ d=d.slice(2); if(d.startsWith('9')) d=d.slice(1); }
+  d=d.replace(/^0/,'');
+  if(d.length===7) d='264'+d;                                  // sin código de área: San Juan
+  if(d.length===10&&d.startsWith('15')) d='264'+d.slice(2);    // 15xxxxxxxx sin área
+  if(d.length===12){   // código de área + 15 + número: se saca el 15
+    if(d.startsWith('11')&&d.slice(2,4)==='15') d=d.slice(0,2)+d.slice(4);
+    else if(d.slice(3,5)==='15') d=d.slice(0,3)+d.slice(5);
+    else if(d.slice(4,6)==='15') d=d.slice(0,4)+d.slice(6);
+  }
+  if(d.length!==10) return '';
+  return '549'+d;
+}
+function waTpl(){ try{ return localStorage.getItem('cp_wa_tpl_v1')||WA_DEF; }catch(e){ return WA_DEF; } }
+function waText(j,eta){
+  const first=String(j.client.n||'').trim().split(/\s+/)[0]||'';
+  const nombre=first.charAt(0).toUpperCase()+first.slice(1).toLowerCase();
+  const man=dkey(addDays(new Date(),1));
+  const cuando=routeDate===TODAY_KEY?'Hoy':(routeDate===man?'Mañana':'El '+fmtAgendaDate(routeDate));
+  return waTpl().replace(/\{nombre\}/g,nombre).replace(/\{hora\}/g,_hm(_r15(eta))).replace(/\{cuando\}/g,cuando);
+}
+function cpWaOne(i){
+  const j=_recorridoJobs[i]; if(!j) return false;
+  const ph=waPhone(j.client.phone);
+  if(!ph){ toast('⚠ '+j.client.n+': teléfono vacío o no válido'); return false; }
+  const eta=routeEtas(_recorridoJobs)[i];
+  (waSent[routeDate]=waSent[routeDate]||{})[String(j.clientId)]=_hm(_r15(eta)); saveWaSent();
+  window.open('https://wa.me/'+ph+'?text='+encodeURIComponent(waText(j,eta)),'_blank');
+  generarRecorrido(true);
+  return true;
+}
+let _waQ=null;
+function cpWaLabel(){
+  const el=document.getElementById('wa-all'); if(!el) return;
+  el.textContent=_waQ&&_waQ.ids.length?('▶ Siguiente · quedan '+_waQ.ids.length):'📲 Avisar a todos';
+}
+// abre los chats de a uno: tocás enviar en WhatsApp, volvés y tocás "Siguiente"
+function cpWaAll(){
+  if(!_recorridoJobs.length){ toast('Primero generá el recorrido'); return; }
+  const etas=routeEtas(_recorridoJobs);
+  if(!_waQ||_waQ.date!==routeDate||!_waQ.ids.length){
+    const ids=[], sinTel=[];
+    _recorridoJobs.forEach((j,i)=>{
+      if(!waPhone(j.client.phone)){ sinTel.push(j.client.n); return; }
+      const s=(waSent[routeDate]||{})[String(j.clientId)];
+      if(s!==_hm(_r15(etas[i]))) ids.push(String(j.clientId));
+    });
+    _waQ={date:routeDate,ids};
+    if(sinTel.length) toast('⚠ Sin teléfono válido: '+sinTel.join(', '));
+    if(!ids.length){ cpWaLabel(); if(!sinTel.length) toast('✅ Todos ya tienen su aviso con la hora actual'); return; }
+  }
+  while(_waQ.ids.length){
+    const id=_waQ.ids.shift(), i=_recorridoJobs.findIndex(j=>String(j.clientId)===id);
+    if(i>=0&&cpWaOne(i)) break;
+  }
+  cpWaLabel();
+}
+function cpWaMsgToggle(){
+  const b=document.getElementById('wa-msg-box'); if(!b) return;
+  b.style.display=b.style.display==='none'?'block':'none';
+  document.getElementById('wa-msg').value=waTpl();
+}
+function cpWaMsgSave(v){ try{ localStorage.setItem('cp_wa_tpl_v1',v||WA_DEF); }catch(e){} toast('✏ Mensaje guardado'); }
+function cpWaMsgReset(){ try{ localStorage.removeItem('cp_wa_tpl_v1'); }catch(e){} document.getElementById('wa-msg').value=WA_DEF; toast('Mensaje restaurado'); }
+
 function sortRoute(mode){
   routeSortMode = mode;
   document.querySelectorAll('.sort-opt').forEach(el=>el.classList.remove('on'));
@@ -3157,6 +3269,7 @@ function renderRoute(){
   if(conGPS.length>=2) generarRecorrido(true);
 
   let cumKm=0, prevP=basePt;
+  const etasL=routeEtas(jobs);
   listEl.innerHTML=jobs.map((j,i)=>{
     const cl=j.client;
     const isLimpieza=/limpieza/i.test(cpJobSvc(j,cl));
@@ -3179,7 +3292,7 @@ function renderRoute(){
       <div class="rnum ${j.status==='done'?'rdone':''}">${j.status==='done'?'✓':i+1}</div>
       <div class="ri">
         <div class="rn${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)} ${!validCoord(cl.lat,cl.lng)?'<span style="color:var(--amber);font-size:9px">⚠ Sin GPS</span>':''}</div>
-        <div class="ra">${esc(cl.address||cl.zone)}${j.time?' · '+j.time:''}</div>
+        <div class="ra">${esc(cl.address||cl.zone)} · llega ${_hm(etasL[i])}</div>
         <div class="rtags">
           <span class="tag ${isLimpieza?'tl':'tm'}">${cpJobSvc(j,cl)}</span>
           <span class="rkm">↔ ${distTxt}</span>
@@ -3269,7 +3382,10 @@ function generarRecorrido(quiet){
 
   // Renderizar stops
   const stopsEl = document.getElementById('recorrido-stops');
+  const _rs=document.getElementById('route-start'); if(_rs&&_rs.value!==cpRouteStart()) _rs.value=cpRouteStart();
+  const etasR=routeEtas(_recorridoJobs);
   stopsEl.innerHTML = _recorridoJobs.map((j,i)=>{
+    const st=waStatus(j,etasR[i]);
     const cl = j.client;
     const distTxt = i===0
       ? legKm(basePt,[cl.lat,cl.lng]).toFixed(1)+' km desde base'
@@ -3280,9 +3396,11 @@ function generarRecorrido(quiet){
         <div class="rs-num">${i+1}</div>
         <div class="rs-info">
           <div class="rs-name${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)}</div>
-          <div class="rs-detail">${cl.address||cl.zone} · ${j.time||'sin hora'} · ${cpJobSvc(j,cl)}</div>
+          <div class="rs-detail">${cl.address||cl.zone} · <b style="color:var(--text)">llega ${_hm(etasR[i])}</b> · ${cpJobSvc(j,cl)}</div>
+          ${st?`<div class="rs-wa${st.w?' warn':''}">${st.t}</div>`:''}
         </div>
-        <div class="pin-b${(routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(j.clientId))?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="Anclar: que esta parada vaya primera">📌</div>
+        <div class="rs-btns"><div class="wa-b" onclick="event.stopPropagation();cpWaOne(${i})" title="Avisar su hora por WhatsApp">📲</div>
+        <div class="pin-b${(routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(j.clientId))?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="Anclar: que esta parada vaya primera">📌</div></div>
         <div class="rs-dist">
           <div>${distTxt}</div>
           <div style="color:var(--green);margin-top:2px">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
