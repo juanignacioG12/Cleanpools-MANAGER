@@ -253,6 +253,8 @@ html,body{height:100%;overflow:hidden;background:#001D39;color:var(--text);font-
 .tl{background:rgba(123,189,232,.15);color:var(--c6)}
 .rkm{font-size:9px;color:var(--text3);padding:2px 4px}
 .rp{font-size:12px;font-weight:800;color:var(--c6);flex-shrink:0}
+.pin-b{flex-shrink:0;align-self:center;padding:6px 7px;font-size:15px;line-height:1;opacity:.3;cursor:pointer;border-radius:9px;filter:grayscale(1)}
+.pin-b.on{opacity:1;filter:none;background:rgba(251,191,36,.22)}
 
 /* ── SEARCH ── */
 .sbox{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin:12px 16px 8px}
@@ -2915,6 +2917,40 @@ function makeSortable(container, itemSel, getJobs){
   });
 }
 
+// ── ancla: parada que va primero ese día (se guarda por fecha) ──
+let routeAnchors={};
+try{ routeAnchors=JSON.parse(localStorage.getItem('cp_route_anchor_v1')||'{}')||{}; }catch(e){ routeAnchors={}; }
+function saveRouteAnchors(){
+  try{
+    const ks=Object.keys(routeAnchors).sort(); while(ks.length>40) delete routeAnchors[ks.shift()];
+    localStorage.setItem('cp_route_anchor_v1',JSON.stringify(routeAnchors));
+  }catch(e){}
+}
+// km por calle (si todavía no se calcularon, línea recta × 1,35)
+function legKm(a,b){ return window.cpRoadKm?cpRoadKm(a,b):haversineKm(a,b)*1.35; }
+function toggleRouteAnchor(id){
+  if(routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(id)){ delete routeAnchors[routeDate]; toast('📌 Ancla quitada'); }
+  else{ routeAnchors[routeDate]=String(id); toast('📌 Esa parada va primero'); }
+  saveRouteAnchors();
+  if(routeSortMode==='manual'||routeSortMode==='time'){
+    routeSortMode='far';
+    document.querySelectorAll('.sort-opt').forEach(el=>el.classList.remove('on'));
+    const el=document.getElementById('sort-far'); if(el) el.classList.add('on');
+  }
+  renderRoute();
+}
+// trae las calles reales de los puntos del día (una vez por combinación) y repinta
+const _roadSig={};
+function ensureRoadsRoute(jobs,basePt){
+  if(!window.cpPrefetchTravel) return;
+  const pts=jobs.filter(j=>validCoord(j.client.lat,j.client.lng)).map(j=>[j.client.lat,j.client.lng]);
+  if(pts.length<2) return; pts.push(basePt);
+  const sig=routeDate+'|'+pts.map(p=>p[0].toFixed(4)+','+p[1].toFixed(4)).sort().join(';');
+  if(_roadSig[sig]) return; _roadSig[sig]=1;
+  const day=routeDate;
+  cpPrefetchTravel(pts).then(()=>{ if(routeDate===day) renderRoute(); }).catch(()=>{});
+}
+
 function sortRoute(mode){
   routeSortMode = mode;
   document.querySelectorAll('.sort-opt').forEach(el=>el.classList.remove('on'));
@@ -2931,6 +2967,18 @@ function sortJobsByMode(jobs, mode){
   if(mode==='manual') return applyManualOrder(jobs);
   if(mode==='time'){
     return [...jobs].sort((a,b)=>(a.time||'00:00').localeCompare(b.time||'00:00'));
+  }
+  const anc = routeAnchors[routeDate]!=null ? jobs.find(j=>String(j.clientId)===String(routeAnchors[routeDate])&&validCoord(j.client.lat,j.client.lng)) : null;
+  if((mode==='near'||mode==='far') && window.cpFarRoute){
+    const g=jobs.filter(j=>validCoord(j.client.lat,j.client.lng)), ng=jobs.filter(j=>!validCoord(j.client.lat,j.client.lng));
+    const st=g.map(j=>({c:{lat:j.client.lat,lng:j.client.lng},j}));
+    const out=cpFarRoute(st,{lat:base.lat||base[0],lng:base.lng||base[1]},{mode,first:anc?st.find(s=>s.j===anc):null}).map(s=>({...s.j}));
+    return out.concat(ng.map(j=>({...j})));
+  }
+  if(mode==='tsp' && anc && window.cpOrderRoute){
+    const rest=jobs.filter(j=>j!==anc&&validCoord(j.client.lat,j.client.lng)), ng=jobs.filter(j=>!validCoord(j.client.lat,j.client.lng));
+    const out=cpOrderRoute(rest.map(j=>({c:{lat:j.client.lat,lng:j.client.lng},j})),{lat:anc.client.lat,lng:anc.client.lng}).map(s=>s.j);
+    return [anc,...out,...ng];
   }
   if(mode==='near' || mode==='far'){
     const withDist = jobs.map(j=>({
@@ -3062,11 +3110,12 @@ function renderRoute(){
   // Real distance using haversine from base
   const base = baseLocation || ZONE_CENTERS['Capital'];
   const basePt = [base.lat||base[0], base.lng||base[1]];
+  ensureRoadsRoute(rawJobs,basePt);
   let totalKm = 0;
   let prevPt  = basePt;
   jobs.forEach(j=>{
     if(validCoord(j.client.lat,j.client.lng)){
-      totalKm += haversineKm(prevPt,[j.client.lat,j.client.lng]);
+      totalKm += legKm(prevPt,[j.client.lat,j.client.lng]);
       prevPt = [j.client.lat,j.client.lng];
     }
   });
@@ -3113,7 +3162,7 @@ function renderRoute(){
     const isLimpieza=/limpieza/i.test(cpJobSvc(j,cl));
     let distTxt='';
     if(validCoord(cl.lat,cl.lng)){
-      const d=haversineKm(prevP,[cl.lat,cl.lng]);
+      const d=legKm(prevP,[cl.lat,cl.lng]);
       cumKm+=d;
       distTxt=d.toFixed(1)+' km';
       prevP=[cl.lat,cl.lng];
@@ -3121,7 +3170,8 @@ function renderRoute(){
       distTxt='Sin GPS';
       prevP=basePt;
     }
-    const distFromBase=validCoord(cl.lat,cl.lng)?haversineKm(basePt,[cl.lat,cl.lng]).toFixed(1)+' km base':'–';
+    const distFromBase=validCoord(cl.lat,cl.lng)?legKm(basePt,[cl.lat,cl.lng]).toFixed(1)+' km base':'–';
+    const isAnc=routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(j.clientId);
     return `
     <div class="rstop" style="cursor:pointer" onclick="toggleWork('${routeDate}',${j.idx})" title="Tocar para marcar como completada">
       <div class="rconn"></div>
@@ -3140,6 +3190,7 @@ function renderRoute(){
           Ir · ${distFromBase}
         </a>
       </div>
+      <div class="pin-b${isAnc?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="${isAnc?'Quitar ancla':'Anclar: que esta parada vaya primera'}">📌</div>
       <div class="rp">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
     </div>`;
   }).join('');
@@ -3195,14 +3246,14 @@ function generarRecorrido(quiet){
   const basePt = [base.lat||base[0], base.lng||base[1]];
   let totalKm  = 0, prevPt = basePt;
   _recorridoJobs.forEach(j=>{
-    const d = haversineKm(prevPt, [j.client.lat, j.client.lng]);
+    const d = legKm(prevPt, [j.client.lat, j.client.lng]);
     j._dist  = d;
-    j._distFromBase = haversineKm(basePt, [j.client.lat, j.client.lng]);
+    j._distFromBase = legKm(basePt, [j.client.lat, j.client.lng]);
     totalKm += d;
     prevPt   = [j.client.lat, j.client.lng];
   });
   // + vuelta a base
-  if(_recorridoJobs.length) totalKm += haversineKm(prevPt, basePt);
+  if(_recorridoJobs.length) totalKm += legKm(prevPt, basePt);
 
   const totalMin  = Math.round(totalKm/30*60) + _recorridoJobs.reduce((a,j)=>a+visitMinutes(j.client),0);
   const totalFact = _recorridoJobs.reduce((a,j)=>a+jobIncome(j,j.client),0);
@@ -3221,7 +3272,7 @@ function generarRecorrido(quiet){
   stopsEl.innerHTML = _recorridoJobs.map((j,i)=>{
     const cl = j.client;
     const distTxt = i===0
-      ? haversineKm(basePt,[cl.lat,cl.lng]).toFixed(1)+' km desde base'
+      ? legKm(basePt,[cl.lat,cl.lng]).toFixed(1)+' km desde base'
       : j._dist.toFixed(1)+' km del anterior';
     return `
       <div class="recorrido-stop selected">
@@ -3231,6 +3282,7 @@ function generarRecorrido(quiet){
           <div class="rs-name${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)}</div>
           <div class="rs-detail">${cl.address||cl.zone} · ${j.time||'sin hora'} · ${cpJobSvc(j,cl)}</div>
         </div>
+        <div class="pin-b${(routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(j.clientId))?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="Anclar: que esta parada vaya primera">📌</div>
         <div class="rs-dist">
           <div>${distTxt}</div>
           <div style="color:var(--green);margin-top:2px">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
@@ -8657,6 +8709,34 @@ function orderRoute(stops,start){
   }
   return path.filter(i=>i<n).map(i=>g[i]).concat(ng);
 }
+// ── ruta "lejos → base" (tu criterio): arranca por el más lejano de la base (o por la parada
+//    que anclás va primera) y sigue con el más cercano al último, pero prefiriendo lo que queda más lejos
+//    de la base, para ir cerrando de afuera hacia adentro y no volver a pasar por lo ya hecho.
+//    Distancias por calle. mode:'near' = más cercano a la base primero y sigue por vecino más cercano.
+const FAR_W=0.75;
+function farRoute(stops,base,o){
+  o=o||{};
+  const g=stops.filter(s=>hasGps(s.c)), ng=stops.filter(s=>!hasGps(s.c));
+  if(!g.length) return ng;
+  const P=g.map(s=>[s.c.lat,s.c.lng]), n=P.length;
+  const bp=(base&&validCoord(base.lat,base.lng))?[base.lat,base.lng]:null;
+  let bd;
+  if(bp) bd=P.map(p=>roadKm(bp,p).km);
+  else{ const cy=P.reduce((a,p)=>a+p[0],0)/n, cx=P.reduce((a,p)=>a+p[1],0)/n; bd=P.map(p=>haversineKm([cy,cx],p)*1.35); }
+  const D=(a,b)=>(roadKm(P[a],P[b]).km+roadKm(P[b],P[a]).km)/2;
+  const near=o.mode==='near', w=near?0:FAR_W;
+  let cur=0; for(let i=1;i<n;i++) if(near?bd[i]<bd[cur]:bd[i]>bd[cur]) cur=i;
+  const path=[cur], left=new Set([...Array(n).keys()]); left.delete(cur);
+  while(left.size){
+    const last=path[path.length-1]; let best=-1,bs=Infinity;
+    left.forEach(i=>{ const sc=D(last,i)-w*bd[i]; if(sc<bs-1e-9){bs=sc;best=i;} });
+    path.push(best); left.delete(best);
+  }
+  // ancla: la parada que elegís va primera y el resto sigue el recorrido de siempre (esa parada queda como paso del camino)
+  const fi=o.first?g.indexOf(o.first):-1;
+  if(fi>=0){ path.splice(path.indexOf(fi),1); path.unshift(fi); }
+  return path.map(i=>g[i]).concat(ng);
+}
 function pathKm(list,start){
   let km=0,prev=(start&&validCoord(start.lat,start.lng))?[start.lat,start.lng]:null;
   list.forEach(s=>{ if(!hasGps(s.c)) return; const pt=[s.c.lat,s.c.lng]; if(prev) km+=roadKm(prev,pt).km; prev=pt; });
@@ -8676,7 +8756,7 @@ function layoutDay(stops,cfg,busy){
   const blockers=anchored.map(a=>({start:a.start,end:a.start+a.dur,pad:0})).concat((busy||[]).filter(b=>!b.free).map(b=>({start:b.start,end:b.end,pad:cfg.buffer||0})));
   const flexAll=stops.filter(s=>!s.p.time);
   const manual=flexAll.filter(s=>s.p.ord!=null).sort((a,b)=>a.p.ord-b.p.ord);
-  const flex=manual.concat(orderRoute(flexAll.filter(s=>s.p.ord==null),base));
+  const flex=manual.concat(farRoute(flexAll.filter(s=>s.p.ord==null),base));
   let t=toMin(cfg.startTime), prev=base&&validCoord(base.lat,base.lng)?[base.lat,base.lng]:null;
   const out=[];
   flex.forEach(s=>{
@@ -9094,7 +9174,7 @@ window.cpRetryPending=async function(){
 };
 window.addEventListener('online',()=>setTimeout(cpRetryPending,1500));
 
-window.cpOrderRoute=orderRoute; window.cpPathKm=pathKm; window.cpPathMin=pathMin; window.cpRoadKm=(a,b)=>roadKm(a,b).km; window.cpTravelMin=(a,b)=>travelBetween(a,b).min;
+window.cpOrderRoute=orderRoute; window.cpFarRoute=farRoute; window.cpPathKm=pathKm; window.cpPathMin=pathMin; window.cpRoadKm=(a,b)=>roadKm(a,b).km; window.cpTravelMin=(a,b)=>travelBetween(a,b).min;
 // botón en Agenda: solo para quien puede crear tareas
 function syncCta(){ const el=document.getElementById('cp-auto-cta'); if(el) el.style.display=(typeof canCreateTasks==='function'&&currentUser&&canCreateTasks())?'block':'none'; }
 const _showPage=window.showPage;
@@ -9383,18 +9463,16 @@ window.cpMantSort=async function(mode){
   const b=base(); if(!b){toast('⚠ Definí tu base primero');return;}
   const list=dayClients(MT.day);
   await roadsFor(list);
-  list.sort((x,y)=>{
-    const dx=hasGps(x)?cpTravelMin(b,[x.lat,x.lng]):1e9, dy=hasGps(y)?cpTravelMin(b,[y.lat,y.lng]):1e9;
-    return mode==='near'?dx-dy:(dx===1e9?1:dy===1e9?-1:dy-dx);
-  });
-  saveOrder(list); cpMantRender(); toast(mode==='near'?'Ordenado de más cerca a más lejos de tu base':'Ordenado de más lejos a más cerca de tu base');
+  const out=cpFarRoute(list.map(c=>({c})),{lat:b[0],lng:b[1]},{mode:mode==='near'?'near':'far'}).map(s=>s.c);
+  saveOrder(out); cpMantRender(); toast(mode==='near'?'Ordenado desde lo más cercano a tu base':'Ordenado desde lo más lejano, volviendo hacia tu base');
 };
 window.cpMantFrom=async function(id){
   const list=dayClients(MT.day), first=list.find(c=>c.id===id); if(!first)return;
   if(!hasGps(first)){toast('⚠ Ese cliente no tiene ubicación GPS');return;}
-  await roadsFor(list);
-  const rest=cpOrderRoute(list.filter(c=>c.id!==id).map(c=>({c})),{lat:first.lat,lng:first.lng}).map(s=>s.c);
-  saveOrder([first].concat(rest)); cpMantRender(); toast('Ruta ordenada saliendo desde '+first.n);
+  const b=base(); await roadsFor(list);
+  const st=list.map(c=>({c}));
+  const out=cpFarRoute(st,b?{lat:b[0],lng:b[1]}:null,{mode:'far',first:st.find(s=>s.c.id===id)}).map(s=>s.c);
+  saveOrder(out); cpMantRender(); toast('Ruta ordenada saliendo desde '+first.n);
 };
 window.cpMantMove=function(id,dir){
   const list=dayClients(MT.day), i=list.findIndex(c=>c.id===id), j=i+dir;
