@@ -9909,5 +9909,240 @@ window.cpPickAdd=function(){
 })();
 
 </script>
+<script id="mejoras1">
+/* ═══ MEJORAS 1 — sistema, seguridad, búsqueda, respaldos (bloque aislado: si falla, la app sigue) ═══ */
+(function(){
+'use strict';
+const $=id=>document.getElementById(id);
+const E=s=>(typeof esc==='function'?esc(s):String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
+const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+
+// ── estilos ──
+const st=document.createElement('style');
+st.textContent=`
+#cpx-net{position:fixed;left:0;right:0;top:0;z-index:99990;padding:6px 12px;font-size:12px;font-weight:700;text-align:center;color:#fff;display:none;padding-top:max(6px,env(safe-area-inset-top))}
+#cpx-net.off{background:#c0392b}#cpx-net.q{background:#e08a00}
+#cpx-net button{margin-left:8px;border:1px solid #fff8;background:transparent;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700}
+.cpx-ov{position:fixed;inset:0;z-index:99995;background:rgba(0,10,25,.62);display:flex;align-items:flex-end;justify-content:center;animation:cpxfade .18s ease}
+.cpx-sh{width:100%;max-width:480px;max-height:88vh;overflow:auto;background:var(--card,#0b2a4a);color:var(--text,#fff);border-radius:18px 18px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom));animation:cpxup .22s cubic-bezier(.2,.8,.2,1)}
+.cpx-sh h3{margin:0 0 10px;font-size:15px}
+.cpx-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 4px;border-bottom:1px solid var(--border,#ffffff1a);font-size:13px;min-height:44px}
+.cpx-btn{display:inline-block;padding:10px 14px;border-radius:10px;font-size:13px;font-weight:700;background:var(--c6,#7bbde8);color:#00172d;border:0;min-height:44px}
+.cpx-btn.g{background:rgba(255,255,255,.08);color:var(--text,#fff)}
+.cpx-btn.r{background:#c0392b;color:#fff}
+.cpx-in{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid var(--border,#ffffff2a);background:rgba(255,255,255,.06);color:var(--text,#fff);font-size:16px;margin:4px 0}
+.cpx-sel{padding:8px;border-radius:8px;background:rgba(255,255,255,.08);color:var(--text,#fff);border:1px solid var(--border,#ffffff2a);font-size:13px}
+.cpx-sr{padding:10px 6px;border-bottom:1px solid var(--border,#ffffff14);font-size:13px;min-height:44px}
+.cpx-sr small{display:block;color:var(--text3,#9ab);font-size:11px}
+.cpx-sec{font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--c6,#7bbde8);margin:12px 0 2px;text-transform:uppercase}
+.cpx-lock{position:fixed;inset:0;z-index:99999;background:#001d39;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center}
+@keyframes cpxfade{from{opacity:0}to{opacity:1}}
+@keyframes cpxup{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.cpx-ov,.cpx-sh{animation:none!important}}
+`;
+document.head.appendChild(st);
+
+// ── hoja inferior ──
+let _sheet=null;
+function sheet(html){
+  closeSheet();
+  const ov=document.createElement('div'); ov.className='cpx-ov'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true');
+  ov.innerHTML='<div class="cpx-sh">'+html+'</div>';
+  ov.addEventListener('click',e=>{ if(e.target===ov) closeSheet(); });
+  document.body.appendChild(ov); _sheet=ov; return ov.firstChild;
+}
+function closeSheet(){ if(_sheet){ _sheet.remove(); _sheet=null; } }
+window.cpxCloseSheet=closeSheet;
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeSheet(); });
+
+// ── 1) NOTAS EN LA NUBE (solo admin; la base las protege) ──
+const nh=n=>JSON.stringify([n.content,n.tag,!!n.done,!!n.deleted,n.fecha]);
+async function notasSync(){
+  if(!admin()||!navigator.onLine||typeof notas==='undefined'||notasSync.busy) return;
+  notasSync.busy=true;
+  try{
+    const dirty=notas.filter(n=>!n.sid||n._h!==nh(n));
+    for(const n of dirty){
+      if(!n.sid) n.sid=crypto.randomUUID();
+      const {error}=await sb.from('notas').upsert({id:n.sid,contenido:n.content,tag:n.tag,done:!!n.done,deleted:!!n.deleted,fecha:n.fecha||null,created_at:new Date(n.ts||Date.now()).toISOString()});
+      if(error) throw error; n._h=nh(n);
+    }
+    const {data,error}=await sb.from('notas').select('*'); if(error) throw error;
+    let ch=dirty.length>0;
+    (data||[]).forEach(r=>{
+      let n=notas.find(x=>x.sid===r.id);
+      if(!n){ n={id:nextNotaId++,sid:r.id,content:r.contenido,tag:r.tag||'idea',fecha:r.fecha,ts:Date.parse(r.created_at)||Date.now(),done:!!r.done,deleted:!!r.deleted}; n._h=nh(n); notas.push(n); ch=true; }
+      else if(n._h===nh(n)){
+        const v=JSON.stringify([r.contenido,r.tag,!!r.done,!!r.deleted,r.fecha]);
+        if(v!==n._h){ n.content=r.contenido; n.tag=r.tag; n.done=!!r.done; n.deleted=!!r.deleted; n.fecha=r.fecha; n._h=nh(n); ch=true; }
+      }
+    });
+    if(ch){ try{dbSave()}catch(e){} try{renderNotas()}catch(e){} }
+  }catch(e){ console.warn('[notas]',e&&e.message||e); }
+  finally{ notasSync.busy=false; }
+}
+['saveNota','toggleNota','deleteNota'].forEach(fn=>{
+  const o=window[fn]; if(typeof o!=='function') return;
+  window[fn]=function(){ const r=o.apply(this,arguments); setTimeout(notasSync,80); return r; };
+});
+setInterval(notasSync,60000);
+window.addEventListener('online',()=>setTimeout(notasSync,1500));
+
+// ── 2) AVISO SIN CONEXIÓN / CAMBIOS SIN ENVIAR ──
+const net=document.createElement('div'); net.id='cpx-net'; net.setAttribute('role','status'); document.body.appendChild(net);
+let _qSince=0;
+function netTick(){
+  const q=(typeof syncQueue!=='undefined'&&syncQueue.length)||0;
+  if(!navigator.onLine){ net.className='off'; net.style.display='block'; net.textContent='📡 Sin conexión — tus cambios se guardan y se envían solos'+(q?' ('+q+' pendientes)':''); _qSince=0; return; }
+  if(q){ _qSince=_qSince||Date.now(); if(Date.now()-_qSince>45000){ net.className='q'; net.style.display='block'; net.innerHTML='⚠ '+q+' cambio(s) sin enviar <button onclick="cpxRetry()">Reintentar</button>'; return; } }
+  else _qSince=0;
+  net.style.display='none';
+}
+window.cpxRetry=function(){ try{ flushSyncQueue(); }catch(e){} try{toast('Reintentando…')}catch(e){} };
+setInterval(netTick,3000); window.addEventListener('online',netTick); window.addEventListener('offline',netTick);
+
+// ── 3) CONTRASEÑA/PIN, BLOQUEO E INACTIVIDAD ──
+const jwt=async()=>{ const {data:{session}}=await sb.auth.getSession(); return session&&session.access_token; };
+const sel=(id,val,opts)=>'<select class="cpx-sel" id="'+id+'">'+opts.map(o=>'<option value="'+o[0]+'"'+(String(o[0])===String(val)?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>';
+const origMenu=window.showUserMenu;
+window.showUserMenu=function(){
+  const nm=(typeof currentUser!=='undefined'&&currentUser&&currentUser.nombre)||'';
+  const h=sheet('<h3>👤 '+E(nm)+'</h3>'+
+   '<div class="cpx-row"><span>🔍 Buscar clientes, trabajos y notas</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxSearch()">Buscar</button></div>'+
+   '<div class="cpx-row"><span>🔑 Cambiar mi PIN</span><button class="cpx-btn g" onclick="cpxPinForm()">Cambiar</button></div>'+
+   '<div class="cpx-row"><span>🔒 Pedir PIN al volver a la app</span>'+sel('cpx-lock',LS.get('cpx_lock_min','15'),[[0,'Nunca'],[1,'1 min'],[5,'5 min'],[15,'15 min'],[60,'1 hora']])+'</div>'+
+   '<div class="cpx-row"><span>⏱ Cerrar sesión si no uso la app</span>'+sel('cpx-idle',LS.get('cpx_idle_h','12'),[[0,'Nunca'],[4,'4 horas'],[12,'12 horas'],[24,'24 horas'],[72,'3 días']])+'</div>'+
+   '<div class="cpx-row" style="border:0"><button class="cpx-btn r" style="width:100%" onclick="cpxCloseSheet();cpxLogout()">Cerrar sesión</button></div>');
+  h.querySelector('#cpx-lock').onchange=e=>LS.set('cpx_lock_min',e.target.value);
+  h.querySelector('#cpx-idle').onchange=e=>LS.set('cpx_idle_h',e.target.value);
+};
+window.cpxLogout=function(){ if(typeof origMenu==='function') return origMenu(); };
+
+window.cpxPinForm=function(){
+  const h=sheet('<h3>🔑 Cambiar mi PIN</h3>'+
+   '<input class="cpx-in" id="cpx-p0" type="password" inputmode="numeric" maxlength="6" placeholder="PIN actual (6 dígitos)" autocomplete="off">'+
+   '<input class="cpx-in" id="cpx-p1" type="password" inputmode="numeric" maxlength="6" placeholder="PIN nuevo (6 dígitos)" autocomplete="off">'+
+   '<input class="cpx-in" id="cpx-p2" type="password" inputmode="numeric" maxlength="6" placeholder="Repetí el PIN nuevo" autocomplete="off">'+
+   '<div id="cpx-pe" style="color:#ff8a80;font-size:12px;min-height:16px"></div>'+
+   '<button class="cpx-btn" style="width:100%" id="cpx-pgo">Guardar PIN</button>');
+  h.querySelector('#cpx-pgo').onclick=async()=>{
+    const p0=$('cpx-p0').value,p1=$('cpx-p1').value,p2=$('cpx-p2').value,er=$('cpx-pe');
+    if(!/^\d{6}$/.test(p0)||!/^\d{6}$/.test(p1)){ er.textContent='Los PIN deben tener 6 dígitos'; return; }
+    if(p1!==p2){ er.textContent='El PIN nuevo no coincide'; return; }
+    er.textContent='Guardando…';
+    try{
+      const j=await cpAuthFn({action:'change_pin',pin:p0,new_pin:p1},await jwt());
+      if(j.ok){ closeSheet(); toast('✓ PIN cambiado'); }
+      else if(j.error==='pin') er.textContent='PIN actual incorrecto'+(j.restantes!=null&&j.restantes<=2?' · quedan '+j.restantes+' intentos':'');
+      else if(j.error==='bloqueado') er.textContent='Demasiados intentos, probá en '+(j.minutos||15)+' min';
+      else if(j.error==='pin_debil') er.textContent='PIN muy fácil (evitá 111111 o 123456)';
+      else er.textContent='No se pudo guardar, probá de nuevo';
+    }catch(e){ er.textContent='Sin conexión'; }
+  };
+};
+
+function hardLogout(){
+  try{ unsubscribeRealtime(); }catch(e){}
+  try{ currentUser=null; sb.auth.signOut(); }catch(e){}
+  try{ Object.keys(localStorage).filter(k=>/^cp_/.test(k)&&!['cp_theme','cp_base_loc'].includes(k)).forEach(k=>localStorage.removeItem(k)); }catch(e){}
+  const done=()=>location.reload();
+  try{ const r=indexedDB.deleteDatabase(IDB_NAME); r.onsuccess=r.onerror=r.onblocked=done; setTimeout(done,1500); }catch(e){ done(); }
+}
+
+let _locked=false;
+function showLock(){
+  if(_locked||typeof currentUser==='undefined'||!currentUser) return; _locked=true;
+  const d=document.createElement('div'); d.className='cpx-lock'; d.id='cpx-lock'; d.setAttribute('role','dialog'); d.setAttribute('aria-modal','true');
+  d.innerHTML='<div style="font-size:42px">🔒</div><div style="font-size:16px;font-weight:800">Hola '+E((currentUser.nombre||'').split(' ')[0])+'</div><div style="font-size:12px;opacity:.7">Ingresá tu PIN para seguir</div>'+
+   '<input class="cpx-in" id="cpx-lk" type="password" inputmode="numeric" maxlength="6" style="max-width:220px;text-align:center;letter-spacing:.4em" autocomplete="off">'+
+   '<div id="cpx-lke" style="color:#ff8a80;font-size:12px;min-height:16px"></div>'+
+   '<button class="cpx-btn g" id="cpx-lko">Cerrar sesión</button>';
+  document.body.appendChild(d);
+  const inp=d.querySelector('#cpx-lk'); setTimeout(()=>inp.focus(),100);
+  d.querySelector('#cpx-lko').onclick=()=>{ if(confirm('¿Cerrar sesión? Se borran los datos de este teléfono (lo no enviado se pierde).')) hardLogout(); };
+  inp.oninput=async()=>{
+    if(inp.value.length<6) return; const er=d.querySelector('#cpx-lke'); er.textContent='Verificando…';
+    try{
+      const j=await cpAuthFn({action:'verify_pin',pin:inp.value},await jwt());
+      if(j.ok){ d.remove(); _locked=false; LS.set('cpx_last_act',String(Date.now())); return; }
+      er.textContent=j.error==='bloqueado'?'Demasiados intentos, probá en '+(j.minutos||15)+' min':'❌ PIN incorrecto';
+    }catch(e){ er.textContent='Sin conexión'; }
+    inp.value='';
+  };
+}
+let _hiddenAt=0, _lastTouch=0;
+function touch(){ const n=Date.now(); if(n-_lastTouch>20000){ _lastTouch=n; LS.set('cpx_last_act',String(n)); } }
+['click','touchstart','keydown'].forEach(ev=>document.addEventListener(ev,touch,{passive:true}));
+document.addEventListener('visibilitychange',()=>{
+  if(typeof currentUser==='undefined'||!currentUser) return;
+  if(document.visibilityState==='hidden'){ _hiddenAt=Date.now(); LS.set('cpx_last_act',String(_hiddenAt)); return; }
+  const now=Date.now();
+  const idleH=+LS.get('cpx_idle_h','12'), last=+LS.get('cpx_last_act',String(now));
+  if(idleH>0 && now-last>idleH*3600000 && !(typeof syncQueue!=='undefined'&&syncQueue.length)){ hardLogout(); return; }
+  const lockM=+LS.get('cpx_lock_min','15');
+  if(lockM>0 && _hiddenAt && now-_hiddenAt>lockM*60000 && navigator.onLine) showLock();
+});
+
+// ── 4) BÚSQUEDA GLOBAL ──
+const fold=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+window.cpxSearch=function(){
+  const h=sheet('<h3>🔍 Buscar</h3><input class="cpx-in" id="cpx-q" type="search" placeholder="Cliente, teléfono, dirección, nota…" autocomplete="off"><div id="cpx-qr"></div>');
+  const inp=h.querySelector('#cpx-q'), out=h.querySelector('#cpx-qr'); setTimeout(()=>inp.focus(),120);
+  inp.oninput=()=>{
+    const q=fold(inp.value.trim()); if(q.length<2){ out.innerHTML=''; return; }
+    const cl=clients.filter(c=>!c.deleted&&fold([c.n,c.phone,c.address,c.zone].join(' ')).includes(q)).slice(0,12);
+    let html='';
+    if(cl.length) html+='<div class="cpx-sec">Clientes</div>'+cl.map(c=>'<div class="cpx-sr" onclick="cpxCloseSheet();showClientHistory('+JSON.stringify(c.id).replace(/"/g,'&quot;')+')"><b>'+E(c.n)+'</b><small>'+E([c.phone,c.address||c.zone].filter(Boolean).join(' · '))+'</small></div>').join('');
+    const ids=new Set(clients.filter(c=>!c.deleted&&fold(c.n).includes(q)).map(c=>String(c.id)));
+    const jobs=[]; Object.keys(schedule).sort().forEach(d=>(schedule[d]||[]).forEach(e=>{ if(ids.has(String(e.clientId))&&d>=TODAY_KEY) jobs.push([d,e]); }));
+    if(jobs.length) html+='<div class="cpx-sec">Próximas visitas</div>'+jobs.slice(0,10).map(([d,e])=>{ const c=getClientById(e.clientId); return '<div class="cpx-sr" onclick="cpxCloseSheet();cpxGoDay(\''+d+'\')"><b>'+E(c?c.n:'?')+'</b><small>'+d+(e.time?' · '+E(e.time):'')+'</small></div>'; }).join('');
+    if(admin()&&typeof notas!=='undefined'){
+      const ns=notas.filter(n=>!n.deleted&&fold(n.content).includes(q)).slice(0,6);
+      if(ns.length) html+='<div class="cpx-sec">Notas</div>'+ns.map(n=>'<div class="cpx-sr" onclick="cpxCloseSheet();showPage(\'notas\')">'+E(n.content.slice(0,90))+'</div>').join('');
+    }
+    out.innerHTML=html||'<div class="cpx-sr" style="opacity:.6">Sin resultados</div>';
+  };
+};
+window.cpxGoDay=function(d){ try{ showPage('ruta'); routeDate=d; renderRoute(); }catch(e){} };
+(function addBtn(){
+  const r=document.querySelector('.topbar-r'); if(!r||$('cpx-sbtn')) return;
+  const b=document.createElement('div'); b.className='ib'; b.id='cpx-sbtn'; b.setAttribute('role','button'); b.setAttribute('aria-label','Buscar'); b.onclick=()=>window.cpxSearch();
+  b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>';
+  r.insertBefore(b,r.firstChild);
+})();
+
+// ── 5) RESPALDOS EN LA NUBE + HISTORIAL (pantalla Equipo, solo admin) ──
+function dl(name,obj){ const b=new Blob([JSON.stringify(obj,null,1)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500); }
+async function renderCloud(){
+  const pg=$('pg-usuarios'); if(!pg||!admin()) return;
+  let c=$('cpx-cloud'); if(!c){ c=document.createElement('div'); c.id='cpx-cloud'; c.style.cssText='margin:0 16px 24px;padding:14px;border-radius:12px;background:var(--card);border:1px solid var(--border)'; pg.appendChild(c); }
+  c.innerHTML='<div style="font-size:13px;font-weight:700;margin-bottom:4px">☁️ Respaldos en la nube</div><div style="font-size:12px;opacity:.7;margin-bottom:10px">Se guarda uno automático por día (03:00) durante 30 días.</div><div id="cpx-bk">Cargando…</div><div style="display:flex;gap:8px;margin:10px 0"><button class="cpx-btn" style="flex:1" id="cpx-bkn">Crear ahora</button><button class="cpx-btn g" style="flex:1" id="cpx-hist">📜 Historial</button></div>';
+  c.querySelector('#cpx-bkn').onclick=async()=>{ const {error}=await sb.rpc('cp_backup_ahora'); toast(error?'No se pudo crear':'✓ Respaldo creado'); renderCloud(); };
+  c.querySelector('#cpx-hist').onclick=showHist;
+  try{
+    const {data,error}=await sb.from('backups_diarios').select('fecha,creado').order('fecha',{ascending:false}).limit(7); if(error) throw error;
+    $('cpx-bk').innerHTML=(data||[]).map(r=>'<div class="cpx-row"><span>'+r.fecha+'</span><button class="cpx-btn g" style="min-height:36px;padding:6px 12px" data-f="'+r.fecha+'">⬇ Descargar</button></div>').join('')||'Sin respaldos';
+    $('cpx-bk').querySelectorAll('button[data-f]').forEach(b=>b.onclick=async()=>{ const f=b.dataset.f; const {data:d,error:er}=await sb.from('backups_diarios').select('datos').eq('fecha',f).single(); if(er){toast('Error');return;} dl('cleanpools-respaldo-'+f+'.json',d.datos); });
+  }catch(e){ $('cpx-bk').textContent='No se pudo cargar'; }
+}
+async function showHist(){
+  const h=sheet('<h3>📜 Historial de cambios</h3><div id="cpx-hl">Cargando…</div>');
+  try{
+    const {data,error}=await sb.from('auditoria').select('ts,tabla,op,usuario_nombre,antes,despues').order('ts',{ascending:false}).limit(60); if(error) throw error;
+    const OP={INSERT:'creó',UPDATE:'modificó',DELETE:'borró'}, T={clientes:'cliente',trabajos:'visita',transacciones:'movimiento',asignaciones:'asignación',notas:'nota',users:'usuario'};
+    h.querySelector('#cpx-hl').innerHTML=(data||[]).map(r=>{ const o=r.despues||r.antes||{}; const nm=o.nombre||o.descripcion||o.contenido||o.fecha||''; const d=new Date(r.ts);
+      return '<div class="cpx-sr"><b>'+E(r.usuario_nombre||'sistema')+'</b> '+(OP[r.op]||r.op)+' '+(T[r.tabla]||r.tabla)+' '+E(String(nm).slice(0,40))+'<small>'+d.toLocaleString('es-AR')+'</small></div>'; }).join('')||'Sin cambios registrados todavía';
+  }catch(e){ h.querySelector('#cpx-hl').textContent='No se pudo cargar'; }
+}
+const _lu=window.loadUsuarios;
+if(typeof _lu==='function') window.loadUsuarios=function(){ const r=_lu.apply(this,arguments); setTimeout(renderCloud,200); return r; };
+
+// ── arranque ──
+const _ea=window.enterApp;
+if(typeof _ea==='function') window.enterApp=function(){ const r=_ea.apply(this,arguments); setTimeout(notasSync,4000); LS.set('cpx_last_act',String(Date.now())); return r; };
+})();
+
+</script>
 </body>
 </html>
