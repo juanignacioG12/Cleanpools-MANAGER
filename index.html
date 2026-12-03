@@ -1190,7 +1190,7 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
     <path d="M30 210 Q70 180 110 210 Q150 240 190 210 Q230 180 270 210" stroke="#7BBDE8" stroke-width="10" fill="none" stroke-linecap="round"/>
   </svg>
   <div class="login-title">Clean Pools SJ</div>
-  <div class="login-sub">Ingresá tu PIN para continuar</div>
+  <div class="login-sub" id="login-sub">Seleccioná tu nombre para continuar</div>
   <div style="text-align:center;font-size:10px;color:var(--text3);opacity:.5;margin-top:-8px;margin-bottom:8px">build 2026-10-28-b · valores del trabajo</div>
 
   <!-- Selector de usuario -->
@@ -1206,6 +1206,8 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
     <div class="pin-dot" id="pd1"></div>
     <div class="pin-dot" id="pd2"></div>
     <div class="pin-dot" id="pd3"></div>
+    <div class="pin-dot" id="pd4"></div>
+    <div class="pin-dot" id="pd5"></div>
   </div>
 
   <!-- Teclado PIN -->
@@ -6397,94 +6399,114 @@ function isAdminUser(){ return currentUser?.rol==='admin' || currentUser?.rol===
 let loginUsers  = [];
 let pinBuffer   = '';
 
+// ── Autenticación: cuentas reales de Supabase Auth, PIN de 6 dígitos validado en el servidor ──
+let pinLen=6, pinMode='login', pinOld='', pinNew1='';
+const AUTH_FN = SUPABASE_URL+'/functions/v1/auth-pin';
+async function cpAuthFn(body, jwt){
+  const r = await fetch(AUTH_FN,{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPABASE_KEY,'Authorization':'Bearer '+(jwt||SUPABASE_KEY)},body:JSON.stringify(body)});
+  let j={}; try{ j=await r.json(); }catch(e){}
+  j._status=r.status; return j;
+}
+function setLoginSub(t){ const el=document.getElementById('login-sub'); if(el) el.textContent=t; }
+function resetPinState(){ pinBuffer=''; pinMode='login'; pinOld=''; pinNew1=''; updatePinDisplay(); }
+
 async function initLogin(){
-  // Verificar sesión guardada primero (rápido, desde localStorage)
   try{
     const saved = localStorage.getItem('cp_session');
-    if(saved){
-      const u = JSON.parse(saved);
-      // Entrar con datos locales inmediatamente sin esperar Supabase
-      currentUser = u;
+    const {data:{session}} = await sb.auth.getSession();
+    if(saved && session){
+      currentUser = JSON.parse(saved);
       enterApp();
-      // Verificar en background que el usuario sigue activo
-      sb.from('users').select('*').eq('id',u.id).eq('activo',true).single()
-        .then(({data})=>{ if(!data){ localStorage.removeItem('cp_session'); location.reload(); } })
-        .catch(()=>{}); // sin conexión → mantener sesión local
+      sb.from('users').select('id,activo').eq('id',currentUser.id).eq('activo',true).single()
+        .then(({data,error})=>{ if(!data && error && error.code==='PGRST116'){ cpLogout(true); } })
+        .catch(()=>{});
       return;
     }
+    if(saved && !session) localStorage.removeItem('cp_session');
   }catch(e){}
 
-  // Sin sesión → mostrar login inmediatamente
   document.getElementById('login-screen').classList.remove('hidden');
-
-  // Cargar usuarios con timeout de 5 segundos
-  const sel = document.getElementById('login-user-select');
-  sel.innerHTML = '<option value="">⏳ Conectando...</option>';
-
-  try{
-    const timeoutPromise = new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),5000));
-    const fetchPromise = sb.from('users').select('id,nombre,rol').eq('activo',true).order('nombre');
-    const {data,error} = await Promise.race([fetchPromise, timeoutPromise]);
-    if(error) throw error;
-    loginUsers = data||[];
-    sel.innerHTML = '<option value="">— Seleccioná tu nombre —</option>'+
-      loginUsers.map(u=>'<option value="'+u.id+'">'+esc(u.nombre)+'</option>').join('');
-  }catch(e){
-    // Sin conexión o timeout → mostrar opción de ingreso offline
-    sel.innerHTML = '<option value="">⚠ Sin conexión — reintentá</option>';
-    document.getElementById('login-error').textContent = 'Sin conexión a internet. Verificá tu red y recargá la página.';
-    // Botón de reintentar
-    setTimeout(()=>{
-      if(!currentUser) loadLoginUsers();
-    }, 5000);
-  }
+  loadLoginUsers();
 }
 
 async function loadLoginUsers(){
   const sel = document.getElementById('login-user-select');
-  if(sel) sel.innerHTML = '<option value="">⏳ Cargando...</option>';
+  if(sel) sel.innerHTML = '<option value="">⏳ Conectando...</option>';
+  const errEl=document.getElementById('login-error');
   try{
-    const {data,error} = await sb.from('users').select('id,nombre,rol').eq('activo',true).order('nombre');
-    if(error) throw error;
-    loginUsers = data||[];
-    if(sel) sel.innerHTML = '<option value="">— Seleccioná tu nombre —</option>'+
+    const j = await Promise.race([cpAuthFn({action:'list'}), new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000))]);
+    if(!j.users) throw new Error('list');
+    loginUsers = j.users;
+    sel.innerHTML = '<option value="">— Seleccioná tu nombre —</option>'+
       loginUsers.map(u=>'<option value="'+u.id+'">'+esc(u.nombre)+'</option>').join('');
-    const errEl=document.getElementById('login-error');
     if(errEl) errEl.textContent='';
   }catch(e){
-    if(sel) sel.innerHTML='<option value="">Error — tocá para reintentar</option>';
-    if(sel) sel.onclick=()=>loadLoginUsers();
+    if(sel) sel.innerHTML = '<option value="">⚠ Sin conexión — tocá para reintentar</option>';
+    if(sel) sel.onclick=()=>{ if(!loginUsers.length) loadLoginUsers(); };
+    if(errEl) errEl.textContent = 'Sin conexión a internet. Verificá tu red.';
   }
 }
 
-function loginSelectUser(){ pinBuffer=''; updatePinDisplay(); document.getElementById('login-error').textContent=''; }
-function pinPress(d){ if(pinBuffer.length>=4)return; pinBuffer+=d; updatePinDisplay(); if(pinBuffer.length===4)setTimeout(attemptLogin,200); }
+function loginSelectUser(){
+  resetPinState();
+  document.getElementById('login-error').textContent='';
+  const id=document.getElementById('login-user-select').value;
+  const u=loginUsers.find(x=>x.id===id);
+  pinLen = (u && !u.migrado) ? 4 : 6;
+  if(!u) setLoginSub('Seleccioná tu nombre para continuar');
+  else if(u.migrado) setLoginSub('Ingresá tu PIN de 6 dígitos');
+  else setLoginSub('Ingresá tu PIN actual (4 dígitos). Después vas a crear uno nuevo de 6.');
+  updatePinDisplay();
+}
+function pinPress(d){ if(!d || pinBuffer.length>=pinLen)return; pinBuffer+=d; updatePinDisplay(); if(pinBuffer.length===pinLen)setTimeout(attemptLogin,200); }
 function pinDelete(){ pinBuffer=pinBuffer.slice(0,-1); updatePinDisplay(); }
-function updatePinDisplay(){ for(let i=0;i<4;i++){ const d=document.getElementById('pd'+i); if(d)d.classList.toggle('filled',i<pinBuffer.length); } }
+function updatePinDisplay(){ for(let i=0;i<6;i++){ const d=document.getElementById('pd'+i); if(!d)continue; d.style.display = i<pinLen?'':'none'; d.classList.toggle('filled',i<pinBuffer.length); } }
 
 async function attemptLogin(){
   const userId=document.getElementById('login-user-select').value;
   const errEl=document.getElementById('login-error');
   if(!userId){ errEl.textContent='Seleccioná tu nombre primero'; pinBuffer=''; updatePinDisplay(); return; }
+  const pin=pinBuffer;
+
+  // Creación del PIN nuevo (primer ingreso)
+  if(pinMode==='new1'){ pinNew1=pin; pinMode='new2'; pinBuffer=''; updatePinDisplay(); setLoginSub('Repetí tu PIN nuevo'); errEl.textContent=''; return; }
+  if(pinMode==='new2' && pin!==pinNew1){ pinMode='new1'; pinNew1=''; pinBuffer=''; updatePinDisplay(); setLoginSub('Creá tu PIN nuevo de 6 dígitos'); errEl.textContent='❌ No coinciden, probá de nuevo'; return; }
+
   errEl.textContent='Verificando...';
   try{
-    const {data,error}=await sb.from('users').select('*').eq('id',userId).eq('pin',pinBuffer).eq('activo',true).single();
-    if(error||!data){ errEl.textContent='❌ PIN incorrecto'; pinBuffer=''; updatePinDisplay(); return; }
-    currentUser=data;
-    // Si el PIN es el default 0000, forzar cambio
-    if(pinBuffer==='0000' && data.rol==='admin'){
-      localStorage.setItem('cp_session',JSON.stringify({id:data.id,nombre:data.nombre,rol:data.rol}));
-      errEl.textContent='';
-      enterApp();
-      // Mostrar aviso de cambio de PIN después de entrar
-      setTimeout(()=>{ toast('⚠ Por seguridad, cambiá tu PIN en la sección Equipo'); },1500);
-    } else {
-      localStorage.setItem('cp_session',JSON.stringify({id:data.id,nombre:data.nombre,rol:data.rol}));
-      errEl.textContent='';
-      enterApp();
+    const body = pinMode==='new2' ? {action:'login',user_id:userId,pin:pinOld,new_pin:pin} : {action:'login',user_id:userId,pin};
+    const j = await cpAuthFn(body);
+    if(j.need_new_pin){
+      pinOld=pin; pinMode='new1'; pinLen=6; pinBuffer=''; updatePinDisplay();
+      setLoginSub('Creá tu PIN nuevo de 6 dígitos'); errEl.textContent=''; return;
     }
+    if(j.session){
+      const {error}=await sb.auth.setSession({access_token:j.session.access_token,refresh_token:j.session.refresh_token});
+      if(error) throw error;
+      currentUser={id:j.user.id,nombre:j.user.nombre,rol:j.user.rol};
+      localStorage.setItem('cp_session',JSON.stringify(currentUser));
+      errEl.textContent=''; resetPinState();
+      enterApp();
+      if(body.new_pin) setTimeout(()=>toast('✓ PIN nuevo guardado'),1200);
+      return;
+    }
+    if(j.error==='bloqueado'){ errEl.textContent='🔒 Demasiados intentos. Probá en '+(j.minutos||15)+' min'; }
+    else if(j.error==='pin_debil'){ pinMode='new1'; pinNew1=''; setLoginSub('Creá tu PIN nuevo de 6 dígitos'); errEl.textContent='⚠ PIN muy fácil (evitá 111111 o 123456)'; pinBuffer=''; updatePinDisplay(); return; }
+    else if(j.error==='pin'){ errEl.textContent='❌ PIN incorrecto'+(j.restantes!=null&&j.restantes<=2?' · te quedan '+j.restantes+' intentos':''); }
+    else errEl.textContent='Error, probá de nuevo';
+    if(pinMode==='new2'){ pinMode='login'; pinOld=''; pinNew1=''; loginSelectUser(); errEl.textContent=errEl.textContent||''; }
+    pinBuffer=''; updatePinDisplay();
   }catch(e){ errEl.textContent='Error de conexión'; pinBuffer=''; updatePinDisplay(); }
 }
+
+async function cpLogout(silent){
+  try{ await sb.auth.signOut(); }catch(e){}
+  localStorage.removeItem('cp_session');
+  location.reload();
+}
+try{
+  sb.auth.onAuthStateChange((ev)=>{ if(ev==='SIGNED_OUT' && currentUser){ localStorage.removeItem('cp_session'); location.reload(); } });
+}catch(e){}
 
 function enterApp(){
   document.getElementById('login-screen').classList.add('hidden');
@@ -6647,6 +6669,7 @@ async function showUserMenu(){
   if(syncQueue && syncQueue.length){
     if(!confirm('Hay '+syncQueue.length+' cambio(s) sin sincronizar que se perderán al cerrar sesión. ¿Cerrar igual?')) return;
   }
+  currentUser=null; try{ await sb.auth.signOut(); }catch(e){}
   // 2) Cortar el tiempo real
   try{ unsubscribeRealtime(); }catch(e){}
   // 3) Borrar datos locales (clientes, agenda, finanzas, notas, sesión) para
@@ -7498,10 +7521,16 @@ async function saveUser(){
   const rol=document.getElementById('nu-rol').value;
   const editId=document.getElementById('nu-edit-id').value;
   if(!nombre){toast('⚠ Ingresá el nombre');return;}
-  if(!editId&&(!pin||pin.length<4)){toast('⚠ El PIN debe tener 4 dígitos');return;}
+  if(!editId&&!/^\d{6}$/.test(pin)){toast('⚠ El PIN debe tener 6 dígitos');return;}
+  if(editId&&pin&&!/^\d{6}$/.test(pin)){toast('⚠ El PIN debe tener 6 dígitos');return;}
   try{
-    if(editId){ const upd={nombre,rol}; if(pin&&pin.length===4)upd.pin=pin; await sb.from('users').update(upd).eq('id',editId); }
-    else{ await sb.from('users').insert({nombre,pin,rol,activo:true}); }
+    const {data:{session}}=await sb.auth.getSession();
+    const jwt=session?.access_token;
+    let uid=editId;
+    if(editId){ const {error}=await sb.from('users').update({nombre,rol}).eq('id',editId); if(error)throw error; }
+    else{ const {data,error}=await sb.from('users').insert({nombre,pin:crypto.randomUUID(),rol,activo:true}).select('id').single(); if(error)throw error; uid=data.id; }
+    if(pin){ const j=await cpAuthFn({action:'set_pin',user_id:uid,pin},jwt); if(!j.ok) throw new Error('No se pudo guardar el PIN'); }
+    else if(editId){ await cpAuthFn({action:'sync_rol',user_id:uid},jwt); }
     closeModal('new-user');
     document.getElementById('nu-nombre').value=''; document.getElementById('nu-pin').value='';
     document.getElementById('nu-edit-id').value=''; document.getElementById('nu-delete-wrap').style.display='none';
@@ -7941,7 +7970,7 @@ function exportToGoogleCalendar(dateKey){
     </div>
     <div class="mfield">
       <div class="mlabel">PIN (4 dígitos)</div>
-      <input class="minput" id="nu-pin" type="number" placeholder="Ej: 1234" maxlength="4" inputmode="numeric">
+      <input class="minput" id="nu-pin" type="number" placeholder="6 dígitos (vacío = no cambia)" maxlength="6" inputmode="numeric">
     </div>
     <div class="mfield">
       <div class="mlabel">Rol</div>
