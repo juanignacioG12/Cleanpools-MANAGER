@@ -2871,7 +2871,7 @@ function commitManualOrder(orderedJobs){
   const rest=allKeys.filter(k=>!visible.includes(k));
   manualOrders[routeDate]=[...visible,...rest];
   saveManualOrders();
-  routeSortMode='manual'; rtPushDay(routeDate);
+  routeSortMode='manual'; rtPushDay(routeDate,['modo','orden']);
   document.querySelectorAll('.sort-opt').forEach(el=>el.classList.remove('on'));
   const el=document.getElementById('sort-manual'); if(el) el.classList.add('on');
   renderRoute();
@@ -2955,12 +2955,20 @@ function toggleRouteAnchor(id){
   if(routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(id)){ delete routeAnchors[routeDate]; toast('📌 Ancla quitada'); }
   else{ routeAnchors[routeDate]=String(id); toast('📌 Esa parada va primero'); }
   saveRouteAnchors();
-  if(routeSortMode==='manual'||routeSortMode==='time'){
+  if(routeSortMode==='manual'){
+    // tu orden manual se respeta: solo la parada anclada pasa al principio
+    const cur=sortJobsByMode(jobsFor(routeDate),'manual'), a=routeAnchors[routeDate]!=null?cur.find(j=>String(j.clientId)===String(routeAnchors[routeDate])):null;
+    rtPushDay(routeDate,['ancla']);
+    if(a){ commitManualOrder([a,...cur.filter(j=>j!==a)]); return; }
+    rtPushDay(routeDate,['ancla']); renderRoute(); return;
+  }
+  if(routeSortMode==='time'){
     routeSortMode='far';
     document.querySelectorAll('.sort-opt').forEach(el=>el.classList.remove('on'));
     const el=document.getElementById('sort-far'); if(el) el.classList.add('on');
+    rtPushDay(routeDate,['ancla','modo']); renderRoute(); return;
   }
-  rtPushDay(routeDate);
+  rtPushDay(routeDate,['ancla']);
   renderRoute();
 }
 // trae las calles reales de los puntos del día (una vez por combinación) y repinta
@@ -2978,7 +2986,7 @@ function ensureRoadsRoute(jobs,basePt){
 // ── Horas de llegada y aviso por WhatsApp ──
 const WA_DEF='Hola {nombre}! Soy de Cleanpools 🏊 {cuando} pasamos a hacer el mantenimiento de tu pileta, aproximadamente a las {hora}. Si hay algún cambio te aviso. ¡Gracias!';
 function cpRouteStart(){ try{ return localStorage.getItem('cp_route_start_v1')||'08:00'; }catch(e){ return '08:00'; } }
-function cpSetRouteStart(v){ if(!/^\d\d:\d\d$/.test(v||'')) return; try{ localStorage.setItem('cp_route_start_v1',v); }catch(e){} rtPushGlobal(); renderRoute(); }
+function cpSetRouteStart(v){ if(!/^\d\d:\d\d$/.test(v||'')) return; try{ localStorage.setItem('cp_route_start_v1',v); }catch(e){} rtPushGlobal(['salida']); renderRoute(); }
 function _hm(m){ m=((Math.round(m)%1440)+1440)%1440; return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'); }
 function _r15(m){ return Math.round(m/15)*15; }
 // minuto de llegada a cada parada, en el orden en que están: salida + traslado por calle + lo que dura cada visita
@@ -3029,7 +3037,7 @@ function cpWaOne(i){
   const ph=waPhone(j.client.phone);
   if(!ph){ toast('⚠ '+j.client.n+': teléfono vacío o no válido'); return false; }
   const eta=routeEtas(_recorridoJobs)[i];
-  (waSent[routeDate]=waSent[routeDate]||{})[String(j.clientId)]=_hm(_r15(eta)); saveWaSent(); rtPushDay(routeDate);
+  (waSent[routeDate]=waSent[routeDate]||{})[String(j.clientId)]=_hm(_r15(eta)); saveWaSent(); rtPushDay(routeDate,['avisados']);
   window.open('https://wa.me/'+ph+'?text='+encodeURIComponent(waText(j,eta)),'_blank');
   generarRecorrido(true);
   return true;
@@ -3065,8 +3073,8 @@ function cpWaMsgToggle(){
   b.style.display=b.style.display==='none'?'block':'none';
   document.getElementById('wa-msg').value=waTpl();
 }
-function cpWaMsgSave(v){ try{ localStorage.setItem('cp_wa_tpl_v1',v||WA_DEF); }catch(e){} rtPushGlobal(); toast('✏ Mensaje guardado'); }
-function cpWaMsgReset(){ try{ localStorage.removeItem('cp_wa_tpl_v1'); }catch(e){} rtPushGlobal(); document.getElementById('wa-msg').value=WA_DEF; toast('Mensaje restaurado'); }
+function cpWaMsgSave(v){ try{ localStorage.setItem('cp_wa_tpl_v1',v||WA_DEF); }catch(e){} rtPushGlobal(['mensaje']); toast('✏ Mensaje guardado'); }
+function cpWaMsgReset(){ try{ localStorage.removeItem('cp_wa_tpl_v1'); }catch(e){} rtPushGlobal(['mensaje']); document.getElementById('wa-msg').value=WA_DEF; toast('Mensaje restaurado'); }
 
 function cpEditDur(id){
   const c=clients.find(x=>String(x.id)===String(id)); if(!c) return;
@@ -3105,19 +3113,26 @@ function rtGlobalState(){ const t=waTpl(); return {salida:cpRouteStart(), mensaj
 async function rtFlush(){
   if(typeof sb==='undefined'||!navigator.onLine) return;
   for(const clave of Object.keys(_rtPending)){
-    const valor=_rtPending[clave], now=Date.now();
-    _rtSeen[clave]=now;
+    const patch=_rtPending[clave];
     try{
-      const {error}=await sb.from(RT_TBL).upsert({clave,valor,updated_at:new Date(now).toISOString()});
+      // 1) leer lo que hay en la nube: lo que no tocaste vos se conserva (y se aplica acá)
+      const cur=await sb.from(RT_TBL).select('*').in('clave',[clave]);
+      const row=cur&&cur.data&&cur.data[0];
+      if(row&&rtApply(row)&&(clave==='ajustes'||clave==='ruta:'+routeDate)) renderRoute();
+      const valor=Object.assign({},(row&&row.valor)||{},patch), now=Date.now();
+      _rtSeen[clave]=Math.max(now,(row&&Date.parse(row.updated_at)||0)+1);
+      const {error}=await sb.from(RT_TBL).upsert({clave,valor,updated_at:new Date(_rtSeen[clave]).toISOString()});
       if(error) console.warn('[ruta compartida]',error.message||error);
-      else if(_rtPending[clave]===valor) delete _rtPending[clave];
+      else if(_rtPending[clave]===patch) delete _rtPending[clave];
+      else{ /* hubo más cambios mientras se subía: se subirán en la próxima vuelta */ }
     }catch(e){ console.warn('[ruta compartida]',e&&e.message||e); }
   }
   rtSavePending();
 }
-function rtPush(clave,valor){ _rtPending[clave]=valor; rtSavePending(); clearTimeout(_rtTimer[clave]); _rtTimer[clave]=setTimeout(rtFlush,400); }
-function rtPushDay(d){ rtPush('ruta:'+d,rtDayState(d)); }
-function rtPushGlobal(){ rtPush('ajustes',rtGlobalState()); }
+// lo pendiente es un "parche" con solo los campos que cambiaron; se mezcla con lo que haya en la nube
+function rtPush(clave,patch){ _rtPending[clave]=Object.assign({},_rtPending[clave]||{},patch); rtSavePending(); clearTimeout(_rtTimer[clave]); _rtTimer[clave]=setTimeout(rtFlush,400); }
+function rtPushDay(d,fields){ const st=rtDayState(d), patch={}; (fields||Object.keys(st)).forEach(f=>{ patch[f]=st[f]; }); rtPush('ruta:'+d,patch); }
+function rtPushGlobal(fields){ const st=rtGlobalState(), patch={}; (fields||Object.keys(st)).forEach(f=>{ patch[f]=st[f]; }); rtPush('ajustes',patch); }
 function _rtMarkSort(){
   document.querySelectorAll('.sort-opt').forEach(el=>el.classList.remove('on'));
   const el=document.getElementById('sort-'+routeSortMode); if(el) el.classList.add('on');
@@ -3126,21 +3141,21 @@ function _rtMarkSort(){
 function rtApply(row){
   if(!row||!row.clave) return false;
   const t=Date.parse(row.updated_at)||0;
-  if(t<=(_rtSeen[row.clave]||0)||_rtPending[row.clave]) return false;
-  _rtSeen[row.clave]=t; const v=row.valor||{};
+  if(t<=(_rtSeen[row.clave]||0)) return false;
+  _rtSeen[row.clave]=t; const v=row.valor||{}, pend=_rtPending[row.clave]||{};
   if(row.clave==='ajustes'){
     try{
-      if(v.salida) localStorage.setItem('cp_route_start_v1',v.salida);
-      if(v.mensaje) localStorage.setItem('cp_wa_tpl_v1',v.mensaje); else localStorage.removeItem('cp_wa_tpl_v1');
+      if(!('salida' in pend)&&v.salida) localStorage.setItem('cp_route_start_v1',v.salida);
+      if(!('mensaje' in pend)){ if(v.mensaje) localStorage.setItem('cp_wa_tpl_v1',v.mensaje); else localStorage.removeItem('cp_wa_tpl_v1'); }
     }catch(e){}
     return true;
   }
   const m=/^ruta:(\d{4}-\d\d-\d\d)$/.exec(row.clave); if(!m) return false; const d=m[1];
-  if(v.ancla) routeAnchors[d]=String(rtL(v.ancla)); else delete routeAnchors[d];
-  const ord=(v.orden||[]).map(rtKeyL); if(ord.length) manualOrders[d]=ord; else delete manualOrders[d];
-  waSent[d]={}; Object.entries(v.avisados||{}).forEach(([u,hh])=>{ waSent[d][String(rtL(u))]=hh; });
+  if(!('ancla' in pend)){ if(v.ancla) routeAnchors[d]=String(rtL(v.ancla)); else delete routeAnchors[d]; }
+  if(!('orden' in pend)){ const ord=(v.orden||[]).map(rtKeyL); if(ord.length) manualOrders[d]=ord; else delete manualOrders[d]; }
+  if(!('avisados' in pend)){ waSent[d]={}; Object.entries(v.avisados||{}).forEach(([u,hh])=>{ waSent[d][String(rtL(u))]=hh; }); }
   saveRouteAnchors(); saveManualOrders(); saveWaSent();
-  if(d===routeDate&&v.modo&&v.modo!==routeSortMode){ routeSortMode=v.modo; _rtMarkSort(); }
+  if(!('modo' in pend)&&d===routeDate&&v.modo&&v.modo!==routeSortMode){ routeSortMode=v.modo; _rtMarkSort(); }
   return true;
 }
 async function rtPull(d,force){
@@ -3164,7 +3179,7 @@ function sortRoute(mode){
   document.querySelectorAll('.sort-opt').forEach(el=>el.classList.remove('on'));
   const el = document.getElementById('sort-'+mode);
   if(el) el.classList.add('on');
-  rtPushDay(routeDate);
+  rtPushDay(routeDate,['modo']);
   renderRoute();
 }
 
