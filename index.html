@@ -3531,8 +3531,9 @@ function generarRecorrido(quiet){
           <div class="rs-name${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)}</div>
           <div class="rs-detail">${cl.address||cl.zone} · <b style="color:var(--text)">llega ${_hm(etasR[i])}</b> · ${durChip(cl)} · ${cpJobSvc(j,cl)}</div>
           ${st?`<div class="rs-wa${st.w?' warn':''}">${st.t}</div>`:''}
+          <div class="rs-acts"><span class="rs-chip" role="button" onclick="event.stopPropagation();cpxCamino(${i})" aria-label="Avisar que voy en camino" title="Avisar que voy en camino">🚐</span><a class="rs-chip" href="https://www.google.com/maps/dir/?api=1&destination=${cl.lat},${cl.lng}&travelmode=driving" target="_blank" rel="noopener" onclick="event.stopPropagation()" aria-label="Navegar hasta acá" title="Navegar hasta acá">🧭</a></div>
         </div>
-        <div class="rs-btns"><div class="wa-b" onclick="event.stopPropagation();cpWaOne(${i})" title="Avisar su hora por WhatsApp">📲</div>
+        <div class="rs-btns"><div class="wa-b" onclick="event.stopPropagation();cpWaOne(${i})" title="Avisar su hora por WhatsApp" role="button" aria-label="Avisar su hora por WhatsApp">📲</div>
         <div class="pin-b${(routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(j.clientId))?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="Anclar: que esta parada vaya primera">📌</div></div>
         <div class="rs-dist">
           <div>${distTxt}</div>
@@ -3995,6 +3996,7 @@ async function cpSwapDo(){
   // en memoria: sacar de un día y poner en el otro
   moves.forEach(({e,from,to})=>{ const i=(schedule[from]||[]).indexOf(e); if(i>-1) schedule[from].splice(i,1); });
   moves.forEach(({e,to})=>{ (schedule[to]=schedule[to]||[]).push(e); if(e.supabase_id) _borrandoAhora.add(e.supabase_id); });
+  if(document.getElementById('sw-perm')?.checked&&window.cpSetDow){ moves.forEach(({e,to})=>cpSetDow(e.clientId,new Date(to+'T12:00:00').getDay())); }
   dbSave(); closeModal('swapday');
   if(typeof cpRepaintJobs==='function') cpRepaintJobs(selectedDate||a);
   renderCalendar(); renderToday(); if(selectedDate) renderAgendaListPaint(selectedDate);
@@ -8378,6 +8380,7 @@ function exportToGoogleCalendar(dateKey){
     <div class="mfield"><div class="mlabel">Día A</div><input class="minput" id="sw-a" type="date" onchange="cpSwapPreview()"></div>
     <div class="mfield"><div class="mlabel">Día B</div><input class="minput" id="sw-b" type="date" onchange="cpSwapPreview()"></div>
     <div id="sw-prev" style="font-size:12px;font-weight:700;margin:4px 0 10px"></div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:0 0 12px;color:var(--text2)"><input type="checkbox" id="sw-perm"> Hacerlo permanente (cambia el día habitual de los clientes)</label>
     <div class="mactions">
       <div class="bcancel" onclick="closeModal('swapday')">Cancelar</div>
       <div class="bconfirm" id="sw-go" onclick="cpSwapDo()">Intercambiar ⇄</div>
@@ -9141,7 +9144,7 @@ function weekHasJob(c,d,relSet){
   return false;
 }
 // Clientes a esta distancia o menos (en metros) viven pegados: van SIEMPRE el mismo día
-const NEAR_M=300;
+const NEAR_M=(+localStorage.getItem('cpx_near_m')||300);
 function angleSort(list){
   const g=list.filter(x=>hasGps(x.c)), ng=list.filter(x=>!hasGps(x.c));
   if(g.length>2){
@@ -9625,6 +9628,10 @@ function persist(c){
 }
 function setPlan(c,patch){ c.plan=Object.assign({},c.plan||{},patch); persist(c); }
 // cuánto te llevás en un cliente: vacío/0 = el de siempre (mantenimiento 30 min)
+window.cpSetDow=function(id,dow){
+  const c=clients.find(x=>String(x.id)===String(id)); if(!c||!c.plan||!(c.plan.dow===0||c.plan.dow)) return false;
+  c.plan=Object.assign({},c.plan,{dow:Number(dow)}); persist(c); return true;
+};
 window.cpSetDur=function(id,min){
   const c=clients.find(x=>String(x.id)===String(id)); if(!c) return false;
   const p=Object.assign({},c.plan||{});
@@ -9953,7 +9960,7 @@ function sheet(html){
   document.body.appendChild(ov); _sheet=ov; return ov.firstChild;
 }
 function closeSheet(){ if(_sheet){ _sheet.remove(); _sheet=null; } }
-window.cpxCloseSheet=closeSheet;
+window.cpxCloseSheet=closeSheet; window.__cpxSheet=sheet;
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeSheet(); });
 
 // ── 1) NOTAS EN LA NUBE (solo admin; la base las protege) ──
@@ -10141,6 +10148,109 @@ if(typeof _lu==='function') window.loadUsuarios=function(){ const r=_lu.apply(th
 // ── arranque ──
 const _ea=window.enterApp;
 if(typeof _ea==='function') window.enterApp=function(){ const r=_ea.apply(this,arguments); setTimeout(notasSync,4000); LS.set('cpx_last_act',String(Date.now())); return r; };
+})();
+
+</script>
+<script id="mejoras2">
+/* ═══ MEJORAS 2 — ruta y negocio: en camino, recibo, plantillas, sin visita, vecinos (bloque aislado) ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const st=document.createElement('style');
+st.textContent='.rs-acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.rs-chip{font-size:11px;font-weight:700;padding:6px 12px;border-radius:14px;white-space:nowrap;background:rgba(123,189,232,.14);color:var(--text);text-decoration:none;min-height:30px;box-sizing:border-box;display:inline-flex;align-items:center;cursor:pointer}';
+document.head.appendChild(st);
+
+const T_CAMINO='Hola {nombre}! Ya salí para tu casa, llego en unos minutos 🚐 — Clean Pools SJ';
+const T_RECIBO='Hola {nombre}! Hoy ({fecha}) realizamos el mantenimiento de tu pileta ✅{monto} ¡Gracias! — Clean Pools SJ';
+const tpl=(k,d)=>LS.get('cpx_tpl_'+k,d);
+const first=n=>{ const f=String(n||'').trim().split(/\s+/)[0]||''; return f.charAt(0).toUpperCase()+f.slice(1).toLowerCase(); };
+const wa=(phone,text)=>{ const p=waPhone(phone); if(!p){ toast('⚠ Teléfono vacío o no válido'); return false; } window.open('https://wa.me/'+p+'?text='+encodeURIComponent(text),'_blank'); return true; };
+
+window.cpxCamino=function(i){
+  const j=_recorridoJobs[i]; if(!j) return;
+  wa(j.client.phone, tpl('camino',T_CAMINO).replace(/\{nombre\}/g,first(j.client.n)));
+};
+
+// último trabajo completado de un cliente
+function lastDone(id){
+  let best=null;
+  Object.keys(schedule).forEach(d=>(schedule[d]||[]).forEach(e=>{ if(String(e.clientId)===String(id)&&e.status==='done'&&(!best||d>best.d)) best={d,e}; }));
+  return best;
+}
+window.cpxRecibo=function(id){
+  const c=getClientById(id); if(!c) return;
+  const l=lastDone(id); if(!l){ toast('Este cliente no tiene visitas completadas'); return; }
+  const price=l.e.price!=null?l.e.price:c.price;
+  const monto=(admin()&&price)?' Valor: $'+Number(price).toLocaleString('es-AR')+'.':'';
+  const fecha=(typeof fmtAgendaDate==='function')?fmtAgendaDate(l.d):l.d;
+  wa(c.phone, tpl('recibo',T_RECIBO).replace(/\{nombre\}/g,first(c.n)).replace(/\{fecha\}/g,fecha).replace(/\{monto\}/g,monto));
+};
+// botón de recibo dentro del historial del cliente
+const _sch=window.showClientHistory;
+if(typeof _sch==='function') window.showClientHistory=function(id){
+  const r=_sch.apply(this,arguments);
+  try{
+    const box=document.getElementById('hist-client-info');
+    if(box&&box.parentNode){
+      let b=document.getElementById('cpx-recibo');
+      if(!b){ b=document.createElement('div'); b.id='cpx-recibo'; b.style.cssText='padding:0 16px 10px'; box.parentNode.insertBefore(b,box.nextSibling); }
+      b.innerHTML='<div class="bconfirm" role="button" style="padding:9px;text-align:center;border-radius:8px;font-size:12px;cursor:pointer" onclick="cpxRecibo(window._histClientId)">🧾 Enviar recibo de la última visita por WhatsApp</div>';
+    }
+  }catch(e){}
+  return r;
+};
+
+// clientes sin visita
+function staleList(days){
+  const today=new Date(TODAY_KEY+'T12:00:00'); const out=[];
+  clients.forEach(c=>{
+    if(c.deleted||c.status!=='activo') return;
+    const l=lastDone(c.id); const ref=l?l.d:null;
+    const n=ref?Math.floor((today-new Date(ref+'T12:00:00'))/86400000):null;
+    if(n==null||n>=days) out.push({c,n,ref});
+  });
+  return out.sort((a,b)=>(b.n==null?9999:b.n)-(a.n==null?9999:a.n));
+}
+window.cpxStale=function(){
+  const days=+LS.get('cpx_stale_d','15');
+  const sh=window.__cpxSheet(`<h3>⏰ Clientes sin visita</h3>
+   <div class="cpx-row"><span>Mostrar los que llevan más de</span><select class="cpx-sel" id="cpx-sd">${[10,15,21,30,45].map(d=>`<option value="${d}"${d===days?' selected':''}>${d} días</option>`).join('')}</select></div><div id="cpx-sl"></div>`);
+  const draw=()=>{
+    const d=+sh.querySelector('#cpx-sd').value; LS.set('cpx_stale_d',String(d));
+    const l=staleList(d);
+    sh.querySelector('#cpx-sl').innerHTML=(l.length?l.slice(0,60).map(x=>`<div class="cpx-sr"><b>${E(x.c.n)}</b> · ${x.n==null?'sin visitas registradas':x.n+' días'}<small>${E([x.c.phone,x.c.zone].filter(Boolean).join(' · '))}</small>${x.c.phone?`<div style="margin-top:6px"><button class="cpx-btn g" style="min-height:36px;padding:6px 12px" onclick="cpxWaStale('${String(x.c.id).replace(/'/g,'')}')">📲 Escribirle</button></div>`:''}</div>`).join(''):'<div class="cpx-sr" style="opacity:.7">✅ Todos están al día</div>')+(l.length>60?'<div class="cpx-sr" style="opacity:.6">…y '+(l.length-60)+' más</div>':'');
+  };
+  sh.querySelector('#cpx-sd').onchange=draw; draw();
+};
+window.cpxWaStale=function(id){ const c=getClientById(id); if(c) wa(c.phone,'Hola '+first(c.n)+'! Te escribimos de Clean Pools SJ para coordinar la próxima visita a tu pileta. ¿Qué día te viene bien?'); };
+
+// plantillas y vecinos
+window.cpxMsgs=function(){
+  const sh=window.__cpxSheet(`<h3>✉️ Mensajes de WhatsApp</h3>
+   <div style="font-size:11px;opacity:.7;margin-bottom:6px">Podés usar {nombre}, {hora}, {cuando}, {fecha}, {monto}</div>
+   <div class="cpx-sec">Aviso de la hora (ruta)</div><textarea class="cpx-in" id="cpx-t0" rows="3"></textarea>
+   <div class="cpx-sec">Voy en camino</div><textarea class="cpx-in" id="cpx-t1" rows="3"></textarea>
+   <div class="cpx-sec">Recibo de la visita</div><textarea class="cpx-in" id="cpx-t2" rows="3"></textarea>
+   <button class="cpx-btn" style="width:100%;margin-top:8px" id="cpx-tsv">Guardar</button>`);
+  sh.querySelector('#cpx-t0').value=waTpl(); sh.querySelector('#cpx-t1').value=tpl('camino',T_CAMINO); sh.querySelector('#cpx-t2').value=tpl('recibo',T_RECIBO);
+  sh.querySelector('#cpx-tsv').onclick=()=>{ LS.set('cp_wa_tpl_v1',sh.querySelector('#cpx-t0').value); LS.set('cpx_tpl_camino',sh.querySelector('#cpx-t1').value); LS.set('cpx_tpl_recibo',sh.querySelector('#cpx-t2').value); window.cpxCloseSheet(); toast('✓ Mensajes guardados'); };
+};
+
+// filas nuevas en el menú de usuario
+const _menu=window.showUserMenu;
+window.showUserMenu=function(){
+  _menu.apply(this,arguments);
+  const sh=document.querySelector('.cpx-sh'); if(!sh) return;
+  const last=sh.lastElementChild; const add=(h)=>{ const d=document.createElement('div'); d.className='cpx-row'; d.innerHTML=h; sh.insertBefore(d,last); return d; };
+  add('<span>⏰ Clientes sin visita</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxStale()">Ver</button>');
+  add('<span>✉️ Mensajes de WhatsApp</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxMsgs()">Editar</button>');
+  if(admin()){
+    const d=add('<span>📍 Vecinos que van el mismo día</span><select class="cpx-sel" id="cpx-near">'+[150,200,300,400,500].map(m=>`<option value="${m}"${m===(+LS.get('cpx_near_m','300'))?' selected':''}>${m} m</option>`).join('')+'</select>');
+    d.querySelector('select').onchange=e=>{ LS.set('cpx_near_m',e.target.value); toast('Se aplica en la próxima agenda automática'); };
+  }
+};
 })();
 
 </script>
