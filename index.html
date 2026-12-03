@@ -10386,5 +10386,63 @@ if(typeof _ea==='function') window.enterApp=function(){
 })();
 
 </script>
+<script id="mejoras4">
+/* ═══ MEJORAS 4 — reportes (admin): cierre del día, facturación mensual, rendimiento del equipo ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const $$=n=>'$'+Math.round(n||0).toLocaleString('es-AR');
+const monthKey=()=>TODAY_KEY.slice(0,7);
+const entries=(pred)=>{ const out=[]; Object.keys(schedule).forEach(d=>(schedule[d]||[]).forEach(e=>{ if(pred(d,e)) out.push({d,e,c:getClientById(e.clientId)}); })); return out; };
+const val=x=>Number(x.e.price!=null?x.e.price:(x.c&&x.c.price)||0);
+function dl(name,text,type){ const b=new Blob(['﻿'+text],{type:type||'text/csv;charset=utf-8'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500); }
+const csv=rows=>rows.map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\n');
+
+window.cpxCierre=async function(){
+  const sh=window.__cpxSheet('<h3>🧾 Cierre del día</h3><div class="cpx-row"><span>Fecha</span><input type="date" class="cpx-in" id="cpx-cd" style="width:auto" value="'+TODAY_KEY+'"></div><div id="cpx-cb"></div>');
+  const draw=async()=>{
+    const d=sh.querySelector('#cpx-cd').value; const done=entries((x,e)=>x===d&&e.status==='done'), pend=entries((x,e)=>x===d&&e.status!=='done');
+    const total=done.reduce((a,x)=>a+val(x),0), acid=done.reduce((a,x)=>a+(Number(x.e.acidoLitros)||0),0), mins=done.reduce((a,x)=>a+(Number(x.e.duracionMin)||0),0);
+    let extra='';
+    try{ const {data}=await sb.from('transacciones').select('tipo,monto,descripcion').eq('fecha',d).eq('deleted',false); if(data&&data.length) extra='<div class="cpx-sec">Otros movimientos</div>'+data.map(t=>'<div class="cpx-sr">'+E(t.descripcion||t.tipo)+' · '+$$(t.monto)+'<small>'+E(t.tipo)+'</small></div>').join(''); }catch(e){}
+    sh.querySelector('#cpx-cb').innerHTML='<div class="cpx-row"><span>Visitas completadas</span><b>'+done.length+'</b></div><div class="cpx-row"><span>Pendientes</span><b>'+pend.length+'</b></div><div class="cpx-row"><span>Facturado</span><b>'+$$(total)+'</b></div><div class="cpx-row"><span>Ácido usado</span><b>'+(Math.round(acid*10)/10)+' L</b></div><div class="cpx-row"><span>Tiempo en piletas</span><b>'+Math.floor(mins/60)+' h '+(mins%60)+' min</b></div>'+
+      (done.length?'<div class="cpx-sec">Detalle</div>'+done.map(x=>'<div class="cpx-sr">'+E(x.c?x.c.n:'?')+' · '+$$(val(x))+'</div>').join(''):'')+extra;
+  };
+  sh.querySelector('#cpx-cd').onchange=draw; draw();
+};
+
+window.cpxFactura=function(){
+  const sh=window.__cpxSheet('<h3>📤 Facturación mensual</h3><div class="cpx-row"><span>Mes</span><input type="month" class="cpx-in" id="cpx-fm" style="width:auto" value="'+monthKey()+'"></div><div id="cpx-fb"></div><button class="cpx-btn" style="width:100%;margin-top:10px" id="cpx-fx">⬇ Descargar CSV (Excel)</button>');
+  const rows=()=>{ const m=sh.querySelector('#cpx-fm').value; const by={};
+    entries((d,e)=>d.startsWith(m)&&e.status==='done').forEach(x=>{ const k=String(x.e.clientId); const r=by[k]||(by[k]={n:x.c?x.c.n:'?',tel:x.c?x.c.phone:'',v:0,t:0}); r.v++; r.t+=val(x); });
+    return Object.values(by).sort((a,b)=>a.n.localeCompare(b.n)); };
+  const draw=()=>{ const r=rows(); const tot=r.reduce((a,x)=>a+x.t,0); sh.querySelector('#cpx-fb').innerHTML='<div class="cpx-row"><span>Clientes</span><b>'+r.length+'</b></div><div class="cpx-row"><span>Total del mes</span><b>'+$$(tot)+'</b></div>'+r.slice(0,40).map(x=>'<div class="cpx-sr">'+E(x.n)+' · '+x.v+' visita(s) · '+$$(x.t)+'</div>').join('')+(r.length>40?'<div class="cpx-sr" style="opacity:.6">…y '+(r.length-40)+' más en el archivo</div>':''); };
+  sh.querySelector('#cpx-fm').onchange=draw; draw();
+  sh.querySelector('#cpx-fx').onclick=()=>{ const m=sh.querySelector('#cpx-fm').value; const r=rows(); dl('facturacion-'+m+'.csv',csv([['Cliente','Teléfono','Visitas','Total']].concat(r.map(x=>[x.n,x.tel,x.v,x.t])).concat([['TOTAL','',r.reduce((a,x)=>a+x.v,0),r.reduce((a,x)=>a+x.t,0)]]))); };
+};
+
+window.cpxEquipo=async function(){
+  const sh=window.__cpxSheet('<h3>👷 Rendimiento del equipo</h3><div class="cpx-row"><span>Mes</span><input type="month" class="cpx-in" id="cpx-em" style="width:auto" value="'+monthKey()+'"></div><div id="cpx-eb">Cargando…</div>');
+  let names={}; try{ const {data}=await sb.from('users').select('id,nombre'); (data||[]).forEach(u=>names[u.id]=u.nombre); }catch(e){}
+  const draw=()=>{ const m=sh.querySelector('#cpx-em').value; const by={};
+    entries((d,e)=>d.startsWith(m)&&e.status==='done').forEach(x=>{ const ids=(x.e.asignaciones||[]).map(a=>a.user_id).filter(Boolean); (ids.length?ids:['—']).forEach(id=>{ const r=by[id]||(by[id]={v:0,min:0,acid:0}); r.v++; r.min+=Number(x.e.duracionMin)||0; r.acid+=Number(x.e.acidoLitros)||0; }); });
+    const l=Object.entries(by).sort((a,b)=>b[1].v-a[1].v);
+    sh.querySelector('#cpx-eb').innerHTML=l.map(([id,r])=>'<div class="cpx-sr"><b>'+E(id==='—'?'Sin asignar':(names[id]||'Usuario'))+'</b> · '+r.v+' visitas<small>'+Math.floor(r.min/60)+' h '+(r.min%60)+' min registrados · '+(Math.round(r.acid*10)/10)+' L de ácido'+(r.v?' · '+Math.round(r.min/r.v)+' min promedio':'')+'</small></div>').join('')||'<div class="cpx-sr" style="opacity:.7">Sin visitas completadas ese mes</div>'; };
+  sh.querySelector('#cpx-em').onchange=draw; draw();
+};
+
+const _menu=window.showUserMenu;
+window.showUserMenu=function(){
+  _menu.apply(this,arguments);
+  if(!admin()) return;
+  const sh=document.querySelector('.cpx-sh'); if(!sh) return; const last=sh.lastElementChild;
+  [['🧾 Cierre del día','cpxCierre'],['📤 Facturación mensual (Excel)','cpxFactura'],['👷 Rendimiento del equipo','cpxEquipo']].forEach(([t,f])=>{
+    const d=document.createElement('div'); d.className='cpx-row'; d.innerHTML='<span>'+t+'</span><button class="cpx-btn g">Abrir</button>'; d.querySelector('button').onclick=()=>{ window.cpxCloseSheet(); window[f](); }; sh.insertBefore(d,last);
+  });
+};
+})();
+
+</script>
 </body>
 </html>
