@@ -3304,13 +3304,20 @@ function goNavigate(lat,lng){
   window.location.href=deep;
 }
 function renderRoute(){
+  const pgR=document.getElementById('pg-ruta'), y0=pgR?pgR.scrollTop:0, w0=window.scrollY;
+  try{ _renderRouteInner(); }
+  finally{
+    if(pgR&&pgR.scrollTop!==y0) pgR.scrollTop=y0;
+    if(window.scrollY!==w0) window.scrollTo(0,w0);
+    requestAnimationFrame(()=>{ if(pgR&&y0&&pgR.scrollTop<y0-2) pgR.scrollTop=y0; });
+  }
+}
+function _renderRouteInner(){
   const lbl=document.getElementById('route-date-lbl');
   lbl.textContent = routeDate===TODAY_KEY ? 'Hoy · '+fmtAgendaDate(routeDate) : fmtAgendaDate(routeDate);
 
   // Reset panel cuando cambia el día o el orden
   _recorridoJobs = [];
-  document.getElementById('recorrido-panel').style.display='none';
-  document.getElementById('recorrido-warn').style.display='none';
 
   rtPull(routeDate);   // trae lo que cambió en otro dispositivo
   const rawJobs = jobsFor(routeDate);
@@ -3359,16 +3366,23 @@ function renderRoute(){
         <div class="route-empty-sub">Usá el botón + para agregar un trabajo a esta fecha.</div>
       </div>`;
     actionsEl.style.display='none';
+    delete listEl.dataset.k;
+    document.getElementById('recorrido-panel').style.display='none';
+    document.getElementById('recorrido-warn').style.display='none';
     return;
   }
   actionsEl.style.display='block';
   // Auto-trigger generarRecorrido si hay jobs con GPS
   const conGPS=jobs.filter(j=>validCoord(j.client.lat,j.client.lng));
   if(conGPS.length>=2) generarRecorrido(true);
+  else{
+    document.getElementById('recorrido-panel').style.display='none';
+    document.getElementById('recorrido-warn').style.display='none';
+  }
 
   let cumKm=0, prevP=basePt;
   const etasL=routeEtas(jobs);
-  listEl.innerHTML=jobs.map((j,i)=>{
+  const _lh=jobs.map((j,i)=>{
     const cl=j.client;
     const isLimpieza=/limpieza/i.test(cpJobSvc(j,cl));
     let distTxt='';
@@ -3406,8 +3420,11 @@ function renderRoute(){
       <div class="rp">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
     </div>`;
   }).join('');
-  makeSortable(listEl,'.rstop',()=>jobs);
+  const _lk=_lh.length+':'+cpStrHash(_lh);
+  if(listEl.dataset.k!==_lk||!listEl.firstChild){ listEl.innerHTML=_lh; listEl.dataset.k=_lk; makeSortable(listEl,'.rstop',()=>jobs); }
 }
+// huella corta para saber si un bloque de HTML cambió
+function cpStrHash(s){ let x=5381; for(let i=0;i<s.length;i++) x=((x<<5)+x+s.charCodeAt(i))|0; return x; }
 
 // ════════════════════════════════════════════════════════════
 // MÓDULO DE RECORRIDO — generarRecorrido() + comenzarRecorrido()
@@ -3483,7 +3500,7 @@ function generarRecorrido(quiet){
   const stopsEl = document.getElementById('recorrido-stops');
   const _rs=document.getElementById('route-start'); if(_rs&&_rs.value!==cpRouteStart()) _rs.value=cpRouteStart();
   const etasR=routeEtas(_recorridoJobs);
-  stopsEl.innerHTML = _recorridoJobs.map((j,i)=>{
+  const _sh = _recorridoJobs.map((j,i)=>{
     const st=waStatus(j,etasR[i]);
     const cl = j.client;
     const distTxt = i===0
@@ -3506,12 +3523,13 @@ function generarRecorrido(quiet){
         </div>
       </div>`;
   }).join('<div class="rs-connector"></div>');
+  const _sk=_sh.length+':'+cpStrHash(_sh);
+  if(stopsEl.dataset.k!==_sk||!stopsEl.firstChild){ stopsEl.innerHTML=_sh; stopsEl.dataset.k=_sk; makeSortable(stopsEl,'.recorrido-stop',()=>_recorridoJobs); }
 
   // Mostrar panel
   document.getElementById('recorrido-panel').style.display='block';
 
   if(!quiet) toast('✅ Recorrido generado — '+_recorridoJobs.length+' paradas, '+totalKm.toFixed(1)+' km');
-  makeSortable(stopsEl,'.recorrido-stop',()=>_recorridoJobs);
 }
 
 // Botón "Comenzar recorrido en Google Maps"
