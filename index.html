@@ -10254,5 +10254,137 @@ window.showUserMenu=function(){
 })();
 
 </script>
+<script id="mejoras3">
+/* ═══ MEJORAS 3 — interfaz, accesibilidad, animaciones, errores (bloque aislado) ═══ */
+(function(){
+'use strict';
+const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ── estilos: transiciones, toque, foco, texto grande, movimiento reducido ──
+const st=document.createElement('style');
+st.textContent=`
+.page.on{animation:cpxpg .2s ease-out}
+@keyframes cpxpg{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.bni,.pin-btn,.bconfirm,.bcancel,.nota-btn,.ib,.wa-b,.rs-chip,.cpx-btn,.pill{transition:transform .08s ease,opacity .1s ease}
+.bni:active,.pin-btn:active,.bconfirm:active,.bcancel:active,.nota-btn:active,.ib:active,.wa-b:active,.rs-chip:active,.cpx-btn:active{transform:scale(.94);opacity:.85}
+.ib{min-width:40px;min-height:40px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
+.pin-btn{min-height:52px}
+:focus-visible{outline:2px solid #7bbde8;outline-offset:2px;border-radius:6px}
+#cpx-pop{position:fixed;left:50%;top:42%;z-index:99998;transform:translate(-50%,-50%) scale(.4);font-size:64px;pointer-events:none;opacity:0;filter:drop-shadow(0 6px 18px rgba(0,0,0,.4))}
+#cpx-pop.go{animation:cpxpop .75s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes cpxpop{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}35%{opacity:1;transform:translate(-50%,-50%) scale(1.15)}100%{opacity:0;transform:translate(-50%,-70%) scale(1)}}
+.nodata:empty::after,.nota-empty{opacity:.7}
+html.cpx-big .jcard-notes,html.cpx-big .hist-notes,html.cpx-big .cz,html.cpx-big .jcard-svc,html.cpx-big .jcard-addr,html.cpx-big .nota-date,html.cpx-big .rs-detail,html.cpx-big .mlabel,html.cpx-big .hist-stat-lbl,html.cpx-big .cal-dow{font-size:13px!important}
+html.cpx-big .rs-name,html.cpx-big .cn{font-size:16px!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+`;
+document.head.appendChild(st);
+if(LS.get('cpx_big','0')==='1') document.documentElement.classList.add('cpx-big');
+
+// ── accesibilidad: todo lo que tiene onclick se puede usar con teclado y lector de pantalla ──
+const SKIP=/^(A|BUTTON|INPUT|SELECT|TEXTAREA|LABEL|SUMMARY)$/;
+function fix(root){
+  (root.querySelectorAll?root.querySelectorAll('[onclick]'):[]).forEach(el=>{
+    if(SKIP.test(el.tagName)) return;
+    if(!el.hasAttribute('role')) el.setAttribute('role','button');
+    if(!el.hasAttribute('tabindex')) el.setAttribute('tabindex','0');
+    if(!el.hasAttribute('aria-label')&&!(el.textContent||'').trim()&&el.title) el.setAttribute('aria-label',el.title);
+  });
+}
+function fixStatic(){
+  fix(document);
+  const sel=document.getElementById('login-user-select'); if(sel&&!sel.getAttribute('aria-label')) sel.setAttribute('aria-label','Tu nombre');
+  document.querySelectorAll('input:not([aria-label]):not([type=hidden]),textarea:not([aria-label]),select:not([aria-label])').forEach(el=>{
+    const lab=(el.closest('.mfield')?.querySelector('.mlabel')?.textContent||el.placeholder||el.title||'').trim();
+    if(lab) el.setAttribute('aria-label',lab);
+  });
+  document.querySelectorAll('.pin-btn.del').forEach(e=>e.setAttribute('aria-label','Borrar'));
+  document.querySelectorAll('.modal-bg,.modal,[id^="modal-"]').forEach(m=>{ if(!m.hasAttribute('role')&&m.querySelector&&m.querySelector('.mtitle')) { m.setAttribute('role','dialog'); m.setAttribute('aria-modal','true'); } });
+}
+let _t=null;
+new MutationObserver(ms=>{ clearTimeout(_t); _t=setTimeout(()=>{ ms.forEach(m=>m.addedNodes.forEach(n=>{ if(n.nodeType===1){ if(n.hasAttribute&&n.hasAttribute('onclick')) fix({querySelectorAll:()=>[n]}); fix(n); } })); },120); }).observe(document.body,{childList:true,subtree:true});
+document.addEventListener('keydown',e=>{
+  if((e.key==='Enter'||e.key===' ')&&e.target&&e.target.getAttribute&&e.target.getAttribute('role')==='button'&&!SKIP.test(e.target.tagName)){ e.preventDefault(); e.target.click(); }
+});
+setTimeout(fixStatic,600); setTimeout(fixStatic,3000);
+
+// ── vibración suave en teclado y botones principales ──
+document.addEventListener('click',e=>{
+  const t=e.target.closest&&e.target.closest('.pin-btn,.bconfirm,.bni,.wa-b');
+  if(t&&navigator.vibrate){ try{ navigator.vibrate(8); }catch(_){} }
+},{passive:true});
+
+// ── errores claros en español ──
+const MAP=[[/failed to fetch|networkerror|load failed|network request/i,'Sin conexión. Probá de nuevo en un momento.'],
+ [/jwt|token.*expired|not authenticated|invalid.*token/i,'Tu sesión venció. Salí y volvé a entrar.'],
+ [/row-level security|permission denied|not allowed|no_autorizado|solo el administrador/i,'No tenés permiso para hacer esto.'],
+ [/duplicate key|already exists/i,'Ese dato ya existe.'],
+ [/violates check constraint/i,'Hay un dato con un valor no válido.'],
+ [/timeout|timed out/i,'La conexión tardó demasiado. Probá de nuevo.']];
+const _toast=window.toast;
+if(typeof _toast==='function') window.toast=function(msg){
+  try{ if(typeof msg==='string'&&/^(error|Error)\b/.test(msg)){ const hit=MAP.find(([re])=>re.test(msg)); if(hit) msg='⚠ '+hit[1]; } }catch(_){}
+  return _toast.call(this,msg);
+};
+
+// ── animación al completar una visita ──
+const pop=document.createElement('div'); pop.id='cpx-pop'; pop.setAttribute('aria-hidden','true'); pop.textContent='✅'; document.body.appendChild(pop);
+const _cs=window.cpSetStatus;
+if(typeof _cs==='function') window.cpSetStatus=function(e,d,status){
+  const was=e&&e.status; const r=_cs.apply(this,arguments);
+  if(status==='done'&&was!=='done'){ pop.classList.remove('go'); void pop.offsetWidth; pop.classList.add('go'); if(navigator.vibrate){ try{navigator.vibrate([12,40,12])}catch(_){} } }
+  return r;
+};
+
+// ── registro de errores en producción (máx. 5 por sesión) ──
+let sent=0;
+async function report(msg,det){
+  if(sent>=5||!navigator.onLine||typeof currentUser==='undefined'||!currentUser) return; sent++;
+  try{ await sb.from('errores_app').insert({mensaje:String(msg).slice(0,300),detalle:String(det||'').slice(0,1500),pagina:location.hash||location.pathname,ua:navigator.userAgent.slice(0,200)}); }catch(_){}
+}
+window.addEventListener('error',e=>{ if(e&&e.message&&!/ResizeObserver/.test(e.message)) report(e.message,(e.filename||'')+':'+e.lineno+' '+(e.error&&e.error.stack||'')); });
+window.addEventListener('unhandledrejection',e=>{ const r=e&&e.reason; report('Promesa rechazada: '+(r&&r.message||r),(r&&r.stack)||''); });
+
+// ── ayuda + errores recientes en el menú ──
+function help(){
+  const rol=admin()?'admin':'empleado';
+  const h=window.__cpxSheet('<h3>❓ Ayuda rápida</h3>'+
+   '<div class="cpx-sr"><b>Ruta</b><small>Armá el recorrido del día. 📌 ancla la primera parada, 📲 avisa su hora por WhatsApp, 🚐 avisa que vas en camino y 🧭 abre el navegador.</small></div>'+
+   '<div class="cpx-sr"><b>Buscar</b><small>La lupa de arriba encuentra clientes, visitas y notas.</small></div>'+
+   '<div class="cpx-sr"><b>Tu cuenta</b><small>Tocá tu nombre arriba para cambiar el PIN, pedir PIN al volver o cerrar sesión.</small></div>'+
+   (rol==='admin'?'<div class="cpx-sr"><b>Equipo</b><small>Ahí creás usuarios, ves el historial de cambios y descargás los respaldos.</small></div>':'<div class="cpx-sr"><b>Tus visitas</b><small>En “Mi día” marcás cada visita como completada y cargás ácido y tiempo.</small></div>')+
+   '<div class="cpx-sr"><b>Sin internet</b><small>Podés seguir trabajando: los cambios se envían solos al volver la conexión.</small></div>'+
+   '<div class="cpx-row" style="border:0"><span>🔠 Texto más grande</span><input type="checkbox" id="cpx-bigchk" style="width:22px;height:22px"></div>');
+  const c=h.querySelector('#cpx-bigchk'); c.checked=LS.get('cpx_big','0')==='1';
+  c.onchange=()=>{ LS.set('cpx_big',c.checked?'1':'0'); document.documentElement.classList.toggle('cpx-big',c.checked); };
+}
+window.cpxHelp=help;
+async function errores(){
+  const h=window.__cpxSheet('<h3>🐞 Errores recientes</h3><div id="cpx-el">Cargando…</div>');
+  try{
+    const {data,error}=await sb.from('errores_app').select('ts,mensaje,ua').order('ts',{ascending:false}).limit(30); if(error) throw error;
+    h.querySelector('#cpx-el').innerHTML=(data||[]).map(r=>'<div class="cpx-sr">'+E(r.mensaje)+'<small>'+new Date(r.ts).toLocaleString('es-AR')+' · '+E((r.ua||'').slice(0,50))+'</small></div>').join('')||'<div class="cpx-sr">✅ Sin errores registrados</div>';
+  }catch(e){ h.querySelector('#cpx-el').textContent='No se pudo cargar'; }
+}
+const _menu=window.showUserMenu;
+window.showUserMenu=function(){
+  _menu.apply(this,arguments);
+  const sh=document.querySelector('.cpx-sh'); if(!sh) return; const last=sh.lastElementChild;
+  const add=h=>{ const d=document.createElement('div'); d.className='cpx-row'; d.innerHTML=h; sh.insertBefore(d,last); return d; };
+  add('<span>❓ Ayuda y texto grande</span><button class="cpx-btn g">Ver</button>').querySelector('button').onclick=()=>{ window.cpxCloseSheet(); help(); };
+  if(admin()) add('<span>🐞 Errores de la app</span><button class="cpx-btn g">Ver</button>').querySelector('button').onclick=()=>{ window.cpxCloseSheet(); errores(); };
+};
+// ayuda automática la primera vez que entra cada usuario
+const _ea=window.enterApp;
+if(typeof _ea==='function') window.enterApp=function(){
+  const r=_ea.apply(this,arguments);
+  try{ const k='cpx_help_'+(currentUser&&currentUser.id); if(currentUser&&LS.get(k,'0')!=='1'){ LS.set(k,'1'); setTimeout(help,2500); } }catch(_){}
+  return r;
+};
+})();
+
+</script>
 </body>
 </html>

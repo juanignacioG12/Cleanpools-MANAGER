@@ -1,0 +1,20 @@
+name: check
+on: [push, pull_request]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Sintaxis de todos los scripts de index.html y sw.js
+        run: |
+          node -e "
+          const fs=require('fs');
+          const html=fs.readFileSync('index.html','utf8');
+          const re=/<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/g; let m,n=0;
+          while((m=re.exec(html))){ n++; try{ new Function(m[1]); }catch(e){ console.error('Script #'+n+': '+e.message); process.exit(1);} }
+          new Function(fs.readFileSync('sw.js','utf8'));
+          JSON.parse(fs.readFileSync('manifest.webmanifest','utf8'));
+          JSON.parse(fs.readFileSync('vercel.json','utf8'));
+          console.log('OK',n,'scripts');"
