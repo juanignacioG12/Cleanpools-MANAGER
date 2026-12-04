@@ -3257,7 +3257,7 @@ function _sortJobsByMode0(jobs, mode){
   const anc = routeAnchors[routeDate]!=null ? jobs.find(j=>String(j.clientId)===String(routeAnchors[routeDate])&&validCoord(j.client.lat,j.client.lng)) : null;
   if((mode==='near'||mode==='far') && window.cpFarRoute){
     const g=jobs.filter(j=>validCoord(j.client.lat,j.client.lng)), ng=jobs.filter(j=>!validCoord(j.client.lat,j.client.lng));
-    const st=g.map(j=>({c:{lat:j.client.lat,lng:j.client.lng},j}));
+    const st=g.map(j=>({c:{lat:j.client.lat,lng:j.client.lng,zone:j.client.zone||''},j}));
     const out=cpFarRoute(st,{lat:base.lat||base[0],lng:base.lng||base[1]},{mode,first:anc?st.find(s=>s.j===anc):null}).map(s=>({...s.j}));
     return out.concat(ng.map(j=>({...j})));
   }
@@ -9137,7 +9137,7 @@ function orderRoute(stops,start){
 //    que anclás va primera) y sigue con el más cercano al último, pero prefiriendo lo que queda más lejos
 //    de la base, para ir cerrando de afuera hacia adentro y no volver a pasar por lo ya hecho.
 //    Distancias por calle. mode:'near' = más cercano a la base primero y sigue por vecino más cercano.
-const FAR_W=0.75;
+const FAR_W=0.75, FAR_MIN_GAIN=0.4, ZONE_LINK_KM=5;   // km mínimos que tiene que ahorrar un cambio para aplicarse
 function farRoute(stops,base,o){
   o=o||{};
   const g=stops.filter(s=>hasGps(s.c)), ng=stops.filter(s=>!hasGps(s.c));
@@ -9159,6 +9159,34 @@ function farRoute(stops,base,o){
   // ancla: la parada que elegís va primera y el resto sigue el recorrido de siempre (esa parada queda como paso del camino)
   const fi=o.first?g.indexOf(o.first):-1;
   if(fi>=0){ path.splice(path.indexOf(fi),1); path.unshift(fi); }
+  // ── sin idas y vueltas: si el camino sale de una zona y vuelve (o deja zonas a medias), se acomoda
+  //    con movimientos de bloques cortos mientras BAJE el recorrido total (con la vuelta a la base).
+  //    La primera parada (la más lejana o la anclada) no se toca.
+  // zonas = misma zona cargada + paradas a menos de 5 km una de otra (así una zona mal cargada no arrastra a las demás)
+  const zl=(()=>{ let v=localStorage.getItem('cpx_zone_pen'); v=(v==null||v==='')?8:Number(v); return isNaN(v)?8:v; })();   // km de castigo por volver a una zona ya dejada (0 = apagado)
+  const par=[...Array(n).keys()], fnd=x=>{ while(par[x]!==x){ par[x]=par[par[x]]; x=par[x]; } return x; };
+  for(let a=0;a<n;a++) for(let b=a+1;b<n;b++){ const za=g[a].c.zone, zb=g[b].c.zone; if(za&&za===zb&&haversineKm(P[a],P[b])<=ZONE_LINK_KM) par[fnd(a)]=fnd(b); }
+  const cl=P.map((_,i)=>g[i].c.zone?fnd(i):-1-i);
+  const rets=pt=>{ if(!zl) return 0; const seen=new Set(); let last=null,r=0; pt.forEach(i=>{ const c=cl[i]; if(c!==last){ if(seen.has(c)) r++; seen.add(c); last=c; } }); return r; };
+  const tot=pt=>{ let k=0; for(let i=1;i<pt.length;i++) k+=D(pt[i-1],pt[i]); if(bp) k+=bd[pt[pt.length-1]]; return k+zl*rets(pt); };
+  let cost=tot(path), r0=rets(path), guard=0, better=true;
+  while(better&&guard++<60){
+    better=false;
+    for(let len=1;len<=6&&!better;len++){
+      for(let i=1;i+len<=path.length&&!better;i++){
+        const seg=path.slice(i,i+len), rest=path.slice(0,i).concat(path.slice(i+len));
+        for(let j=1;j<=rest.length&&!better;j++){
+          if(j===i) continue;
+          for(const sg of (len>1?[seg,seg.slice().reverse()]:[seg])){
+            const cand=rest.slice(0,j).concat(sg,rest.slice(j)), rc=rets(cand);
+            if(rc>=r0) continue;   // solo se toca el recorrido si así se vuelve a menos zonas ya dejadas
+            const c2=tot(cand);
+            if(c2<cost-FAR_MIN_GAIN){ path.splice(0,path.length,...cand); cost=c2; r0=rc; better=true; break; }
+          }
+        }
+      }
+    }
+  }
   return path.map(i=>g[i]).concat(ng);
 }
 function pathKm(list,start){
@@ -10325,6 +10353,8 @@ window.showUserMenu=function(){
   const last=sh.lastElementChild; const add=(h)=>{ const d=document.createElement('div'); d.className='cpx-row'; d.innerHTML=h; sh.insertBefore(d,last); return d; };
   add('<span>⏰ Clientes sin visita</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxStale()">Ver</button>');
   add('<span>✉️ Mensajes de WhatsApp</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxMsgs()">Editar</button>');
+  const zp=add('<span>🗺 Volver a una zona ya visitada</span><select class="cpx-sel" id="cpx-zp">'+[[20,'Evitar siempre'],[8,'Evitar (recomendado)'],[0,'No evitar']].map(([v,t])=>`<option value="${v}"${String(v)===String(LS.get('cpx_zone_pen','8'))?' selected':''}>${t}</option>`).join('')+'</select>');
+  zp.querySelector('select').onchange=e=>{ LS.set('cpx_zone_pen',e.target.value); toast('Se aplica al reordenar la ruta'); try{ renderRoute(); }catch(_){} };
   if(admin()){
     const d=add('<span>📍 Vecinos que van el mismo día</span><select class="cpx-sel" id="cpx-near">'+[150,200,300,400,500].map(m=>`<option value="${m}"${m===(+LS.get('cpx_near_m','300'))?' selected':''}>${m} m</option>`).join('')+'</select>');
     d.querySelector('select').onchange=e=>{ LS.set('cpx_near_m',e.target.value); toast('Se aplica en la próxima agenda automática'); };
