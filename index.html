@@ -2992,14 +2992,69 @@ function cpSetRouteStart(v){ if(!/^\d\d:\d\d$/.test(v||'')) return; try{ localSt
 function _hm(m){ m=((Math.round(m)%1440)+1440)%1440; return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'); }
 function _r15(m){ return Math.round(m/15)*15; }
 // minuto de llegada a cada parada, en el orden en que están: salida + traslado por calle + lo que dura cada visita
+// ── Clientes que se hacen JUNTOS (mismo horario, dos personas): seguidor → líder del mismo día ──
+let routeJuntos={};
+try{ routeJuntos=JSON.parse(localStorage.getItem('cp_route_juntos_v1')||'{}')||{}; }catch(e){ routeJuntos={}; }
+function saveRouteJuntos(){
+  try{ const ks=Object.keys(routeJuntos).sort(); while(ks.length>40) delete routeJuntos[ks.shift()]; localStorage.setItem('cp_route_juntos_v1',JSON.stringify(routeJuntos)); }catch(e){}
+}
+function cpIsFollower(jobs,i){
+  if(i<1||!jobs[i]||!jobs[i-1]) return false;
+  const L=(routeJuntos[routeDate]||{})[String(jobs[i].clientId)];
+  return L!=null&&String(jobs[i-1].clientId)===String(L);
+}
+function cpIsLeader(jobs,i){ return !!jobs[i+1]&&cpIsFollower(jobs,i+1); }
+// el seguidor siempre queda pegado a su líder, sin importar el modo de orden
+function cpPairAdjust(jobs){
+  const m=routeJuntos[routeDate]; if(!m||jobs.length<2||!Object.keys(m).length) return jobs;
+  const out=jobs.slice();
+  Object.entries(m).forEach(([fid,lid])=>{
+    const fi=out.findIndex(j=>String(j.clientId)===String(fid)), li=out.findIndex(j=>String(j.clientId)===String(lid));
+    if(fi<0||li<0||fi===li||fi===li+1) return;
+    const [f]=out.splice(fi,1); const li2=out.findIndex(j=>String(j.clientId)===String(lid)); out.splice(li2+1,0,f);
+  });
+  return out;
+}
+// minutos que se superponen (el seguidor trabaja a la vez que el líder)
+function cpOverlapMin(jobs){ let a=0; jobs.forEach((j,i)=>{ if(cpIsFollower(jobs,i)) a+=Math.min(visitMinutes(j.client),visitMinutes(jobs[i-1].client)); }); return a; }
+let _cpListJobs=[];
+function cpJuntosSet(d,aId,bId,arr){
+  // el que va antes en el recorrido queda de líder; el otro se pega detrás
+  const ia=arr.findIndex(j=>String(j.clientId)===String(aId)), ib=arr.findIndex(j=>String(j.clientId)===String(bId));
+  const [L,F]=ia<=ib?[aId,bId]:[bId,aId];
+  const m=(routeJuntos[d]=routeJuntos[d]||{}); m[String(F)]=String(L);
+}
+function cpToggleJuntos(i,src){
+  const arr=src==='panel'?_recorridoJobs:_cpListJobs, j=arr[i]; if(!j) return;
+  const d=routeDate, m=(routeJuntos[d]=routeJuntos[d]||{}), id=String(j.clientId);
+  const done=(msg)=>{ if(!Object.keys(m).length) delete routeJuntos[d]; saveRouteJuntos(); rtPushDay(d,['juntos']); toast(msg); renderRoute(); };
+  // ya va con alguien: se separan
+  const asF=m[id]!=null, asL=Object.keys(m).find(f=>String(m[f])===id);
+  if(asF){ delete m[id]; return done('Ya no van juntos'); }
+  if(asL!=null){ delete m[asL]; return done('Ya no van juntos'); }
+  // elegir con quién va (los más cercanos primero)
+  const paired=new Set(Object.keys(m).concat(Object.values(m).map(String)));
+  const cand=arr.filter(x=>String(x.clientId)!==id&&!paired.has(String(x.clientId)))
+    .map(x=>({x,d:(validCoord(j.client.lat,j.client.lng)&&validCoord(x.client.lat,x.client.lng))?haversineKm([j.client.lat,j.client.lng],[x.client.lat,x.client.lng]):9999}))
+    .sort((a,b)=>a.d-b.d);
+  if(!cand.length){ delete routeJuntos[d]; if(m&&Object.keys(m).length) routeJuntos[d]=m; toast('No hay otro cliente libre para ir juntos'); return; }
+  if(!Object.keys(m).length) delete routeJuntos[d];
+  window._cpJuntosPick=(pid)=>{ try{ window.cpxCloseSheet&&cpxCloseSheet(); }catch(e){} cpJuntosSet(d,id,pid,arr); saveRouteJuntos(); rtPushDay(d,['juntos']); toast('🤝 Van juntos · mismo horario'); renderRoute(); };
+  const rows=cand.slice(0,12).map(c=>`<div class="cpx-sr" role="button" tabindex="0" onclick="_cpJuntosPick('${String(c.x.clientId).replace(/'/g,'')}')"><b>${esc(c.x.client.n)}</b><small>${c.d<9000?(c.d<1?Math.round(c.d*1000)+' m':c.d.toFixed(1)+' km'):'sin GPS'} · ${esc(c.x.client.address||c.x.client.zone||'')}</small></div>`).join('');
+  const html=`<h3>🤝 ¿Con quién va ${esc(j.client.n)}?</h3><div style="font-size:12px;opacity:.7;margin-bottom:6px">Van al mismo horario, los dos a la vez (vos y tu compañero). Los más cercanos primero.</div>${rows}`;
+  if(window.__cpxSheet) window.__cpxSheet(html);
+  else{ const n=prompt('Número de parada con quien va junto (1-'+arr.length+')'); const t=arr[(+n||0)-1]; if(t&&t!==j) window._cpJuntosPick(t.clientId); }
+}
 function routeEtas(jobs){
   const base=baseLocation||ZONE_CENTERS['Capital'], basePt=[base.lat||base[0],base.lng||base[1]];
   const [hh,mm]=cpRouteStart().split(':').map(Number); let t=hh*60+mm, prev=basePt;
-  return jobs.map(j=>{
+  let lastArr=t, lastEnd=t;
+  return jobs.map((j,i)=>{
     const cl=j.client;
+    if(cpIsFollower(jobs,i)){ const a=lastArr; lastEnd=Math.max(lastEnd,a+visitMinutes(cl)); t=lastEnd; return a; }   // mismo horario que el anterior
     if(validCoord(cl.lat,cl.lng)){ const pt=[cl.lat,cl.lng]; t+=window.cpTravelMin?cpTravelMin(prev,pt):Math.round(haversineKm(prev,pt)*1.35/32*60); prev=pt; }
     else t+=10;
-    const arr=t; t+=visitMinutes(cl); return arr;
+    const arr=t; t+=visitMinutes(cl); lastArr=arr; lastEnd=t; return arr;
   });
 }
 let waSent={};
@@ -3109,7 +3164,8 @@ try{ _rtPending=JSON.parse(localStorage.getItem('cp_rt_pending_v1')||'{}')||{}; 
 function rtSavePending(){ try{ localStorage.setItem('cp_rt_pending_v1',JSON.stringify(_rtPending)); }catch(e){} }
 function rtDayState(d){
   const av={}; Object.entries(waSent[d]||{}).forEach(([id,hh])=>{ av[rtU(id)]=hh; });
-  return {modo:routeSortMode, ancla:routeAnchors[d]!=null?rtU(routeAnchors[d]):null, orden:(manualOrders[d]||[]).map(rtKeyU), avisados:av};
+  const ju={}; Object.entries(routeJuntos[d]||{}).forEach(([f,l])=>{ ju[rtU(f)]=rtU(l); });
+  return {modo:routeSortMode, ancla:routeAnchors[d]!=null?rtU(routeAnchors[d]):null, orden:(manualOrders[d]||[]).map(rtKeyU), avisados:av, juntos:ju};
 }
 function rtGlobalState(){ const t=waTpl(); return {salida:cpRouteStart(), mensaje:t===WA_DEF?null:t}; }
 async function rtFlush(){
@@ -3156,6 +3212,7 @@ function rtApply(row){
   if(!('ancla' in pend)){ if(v.ancla) routeAnchors[d]=String(rtL(v.ancla)); else delete routeAnchors[d]; }
   if(!('orden' in pend)){ const ord=(v.orden||[]).map(rtKeyL); if(ord.length) manualOrders[d]=ord; else delete manualOrders[d]; }
   if(!('avisados' in pend)){ waSent[d]={}; Object.entries(v.avisados||{}).forEach(([u,hh])=>{ waSent[d][String(rtL(u))]=hh; }); }
+  if(!('juntos' in pend)){ const o={}; Object.entries(v.juntos||{}).forEach(([f,l])=>{ o[String(rtL(f))]=String(rtL(l)); }); if(Object.keys(o).length) routeJuntos[d]=o; else delete routeJuntos[d]; saveRouteJuntos(); }
   saveRouteAnchors(); saveManualOrders(); saveWaSent();
   if(!('modo' in pend)&&d===routeDate&&v.modo&&v.modo!==routeSortMode){ routeSortMode=v.modo; _rtMarkSort(); }
   return true;
@@ -3169,7 +3226,7 @@ async function rtPull(d,force){
     if(error||!data) return;
     let changed=false; data.forEach(r=>{ if(rtApply(r)) changed=true; });
     // primera vez: lo que ya tenías guardado en este dispositivo se sube para los demás
-    if(!data.some(r=>r.clave==='ruta:'+d)){ const st=rtDayState(d); if(st.ancla||st.orden.length||Object.keys(st.avisados).length) rtPush('ruta:'+d,st); }
+    if(!data.some(r=>r.clave==='ruta:'+d)){ const st=rtDayState(d); if(st.ancla||st.orden.length||Object.keys(st.avisados).length||Object.keys(st.juntos).length) rtPush('ruta:'+d,st); }
     if(!data.some(r=>r.clave==='ajustes')){ try{ if(localStorage.getItem('cp_route_start_v1')||localStorage.getItem('cp_wa_tpl_v1')) rtPushGlobal(); }catch(e){} }
     if(changed&&routeDate===d) renderRoute();
   }catch(e){ console.warn('[ruta compartida]',e&&e.message||e); }
@@ -3186,7 +3243,8 @@ function sortRoute(mode){
 }
 
 // Sort jobs array according to selected mode using real GPS coordinates
-function sortJobsByMode(jobs, mode){
+function sortJobsByMode(jobs, mode){ return cpPairAdjust(_sortJobsByMode0(jobs,mode)); }
+function _sortJobsByMode0(jobs, mode){
   if(!jobs.length) return jobs;
   const base = baseLocation || ZONE_CENTERS['Capital'];
 
@@ -3347,14 +3405,15 @@ function _renderRouteInner(){
   ensureRoadsRoute(rawJobs,basePt);
   let totalKm = 0;
   let prevPt  = basePt;
-  jobs.forEach(j=>{
+  _cpListJobs=jobs;
+  jobs.forEach((j,i)=>{
     if(validCoord(j.client.lat,j.client.lng)){
-      totalKm += legKm(prevPt,[j.client.lat,j.client.lng]);
+      if(!cpIsFollower(jobs,i)) totalKm += legKm(prevPt,[j.client.lat,j.client.lng]);
       prevPt = [j.client.lat,j.client.lng];
     }
   });
-  // avg 30km/h in city + minutos de trabajo según el servicio de cada parada
-  const totalMin = Math.round(totalKm/30*60) + jobs.reduce((a,j)=>a+visitMinutes(j.client),0);
+  // avg 30km/h in city + minutos de trabajo según el servicio de cada parada (los que van juntos no suman doble)
+  const totalMin = Math.round(totalKm/30*60) + jobs.reduce((a,j)=>a+visitMinutes(j.client),0) - cpOverlapMin(jobs);
 
   document.getElementById('r-stops').textContent=jobs.length+(jobs.length===1?' parada':' paradas');
   // Facturación y Neto son información sensible del negocio: solo admin.
@@ -3403,10 +3462,11 @@ function _renderRouteInner(){
     const cl=j.client;
     const isLimpieza=/limpieza/i.test(cpJobSvc(j,cl));
     let distTxt='';
+    const isF=cpIsFollower(jobs,i), isL=cpIsLeader(jobs,i);
     if(validCoord(cl.lat,cl.lng)){
-      const d=legKm(prevP,[cl.lat,cl.lng]);
+      const d=isF?0:legKm(prevP,[cl.lat,cl.lng]);
       cumKm+=d;
-      distTxt=d.toFixed(1)+' km';
+      distTxt=isF?'junto al anterior':d.toFixed(1)+' km';
       prevP=[cl.lat,cl.lng];
     } else {
       distTxt='Sin GPS';
@@ -3421,7 +3481,7 @@ function _renderRouteInner(){
       <div class="rnum ${j.status==='done'?'rdone':''}">${j.status==='done'?'✓':i+1}</div>
       <div class="ri">
         <div class="rn${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)} ${!validCoord(cl.lat,cl.lng)?'<span style="color:var(--amber);font-size:9px">⚠ Sin GPS</span>':''}</div>
-        <div class="ra">${esc(cl.address||cl.zone)} · llega ${_hm(etasL[i])}</div>
+        <div class="ra">${esc(cl.address||cl.zone)} · llega ${_hm(etasL[i])}${(isF||isL)?` <b style="color:var(--c6,#7bbde8)">🤝 ${isF?'con '+esc(jobs[i-1].client.n):'con '+esc(jobs[i+1].client.n)}</b>`:''}</div>
         <div class="rtags">
           <span class="tag ${isLimpieza?'tl':'tm'}">${cpJobSvc(j,cl)}</span>
           <span class="rkm">↔ ${distTxt}</span>
@@ -3433,6 +3493,7 @@ function _renderRouteInner(){
           Ir · ${distFromBase}
         </a>
       </div>
+      <div class="pin-b${(isF||isL)?' on':''}" role="button" aria-label="${(isF||isL)?'Separar (ya no van juntos)':'Hacer junto con otro cliente (mismo horario)'}" onclick="event.stopPropagation();cpToggleJuntos(${i},'list')" title="${(isF||isL)?'Separar: ya no van juntos':'Hacer junto con otro cliente (mismo horario)'}">🤝</div>
       <div class="pin-b${isAnc?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="${isAnc?'Quitar ancla':'Anclar: que esta parada vaya primera'}">📌</div>
       <div class="rp">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
     </div>`;
@@ -3491,8 +3552,8 @@ function generarRecorrido(quiet){
   const base   = baseLocation || ZONE_CENTERS['Capital'];
   const basePt = [base.lat||base[0], base.lng||base[1]];
   let totalKm  = 0, prevPt = basePt;
-  _recorridoJobs.forEach(j=>{
-    const d = legKm(prevPt, [j.client.lat, j.client.lng]);
+  _recorridoJobs.forEach((j,ji)=>{
+    const d = cpIsFollower(_recorridoJobs,ji) ? 0 : legKm(prevPt, [j.client.lat, j.client.lng]);
     j._dist  = d;
     j._distFromBase = legKm(basePt, [j.client.lat, j.client.lng]);
     totalKm += d;
@@ -3501,7 +3562,7 @@ function generarRecorrido(quiet){
   // + vuelta a base
   if(_recorridoJobs.length) totalKm += legKm(prevPt, basePt);
 
-  const totalMin  = Math.round(totalKm/30*60) + _recorridoJobs.reduce((a,j)=>a+visitMinutes(j.client),0);
+  const totalMin  = Math.round(totalKm/30*60) + _recorridoJobs.reduce((a,j)=>a+visitMinutes(j.client),0) - cpOverlapMin(_recorridoJobs);
   const totalFact = _recorridoJobs.reduce((a,j)=>a+jobIncome(j,j.client),0);
 
   // Actualizar métricas del panel
@@ -3520,20 +3581,22 @@ function generarRecorrido(quiet){
   const _sh = _recorridoJobs.map((j,i)=>{
     const st=waStatus(j,etasR[i]);
     const cl = j.client;
+    const isF=cpIsFollower(_recorridoJobs,i), isL=cpIsLeader(_recorridoJobs,i);
     const distTxt = i===0
       ? legKm(basePt,[cl.lat,cl.lng]).toFixed(1)+' km desde base'
-      : j._dist.toFixed(1)+' km del anterior';
+      : (isF?'🤝 junto al anterior':j._dist.toFixed(1)+' km del anterior');
     return `
       <div class="recorrido-stop selected">
         <div class="drag-h" title="Mantené y arrastrá para reordenar">⋮⋮</div>
         <div class="rs-num">${i+1}</div>
         <div class="rs-info">
           <div class="rs-name${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)}</div>
-          <div class="rs-detail">${cl.address||cl.zone} · <b style="color:var(--text)">llega ${_hm(etasR[i])}</b> · ${durChip(cl)} · ${cpJobSvc(j,cl)}</div>
+          <div class="rs-detail">${cl.address||cl.zone} · <b style="color:var(--text)">llega ${_hm(etasR[i])}</b>${(isF||isL)?' <b style="color:var(--c6,#7bbde8)">🤝 '+(isF?'con '+esc(_recorridoJobs[i-1].client.n):'con '+esc(_recorridoJobs[i+1].client.n))+'</b>':''} · ${durChip(cl)} · ${cpJobSvc(j,cl)}</div>
           ${st?`<div class="rs-wa${st.w?' warn':''}">${st.t}</div>`:''}
           <div class="rs-acts"><span class="rs-chip" role="button" onclick="event.stopPropagation();cpxCamino(${i})" aria-label="Avisar que voy en camino" title="Avisar que voy en camino">🚐</span><a class="rs-chip" href="https://www.google.com/maps/dir/?api=1&destination=${cl.lat},${cl.lng}&travelmode=driving" target="_blank" rel="noopener" onclick="event.stopPropagation()" aria-label="Navegar hasta acá" title="Navegar hasta acá">🧭</a></div>
         </div>
         <div class="rs-btns"><div class="wa-b" onclick="event.stopPropagation();cpWaOne(${i})" title="Avisar su hora por WhatsApp" role="button" aria-label="Avisar su hora por WhatsApp">📲</div>
+        <div class="pin-b${(isF||isL)?' on':''}" role="button" aria-label="${(isF||isL)?'Separar (ya no van juntos)':'Hacer junto con otro cliente (mismo horario)'}" onclick="event.stopPropagation();cpToggleJuntos(${i},'panel')" title="${(isF||isL)?'Separar: ya no van juntos':'Hacer junto con otro cliente (mismo horario)'}">🤝</div>
         <div class="pin-b${(routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(j.clientId))?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="Anclar: que esta parada vaya primera">📌</div></div>
         <div class="rs-dist">
           <div>${distTxt}</div>
