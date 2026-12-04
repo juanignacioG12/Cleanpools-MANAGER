@@ -1481,6 +1481,7 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
           <label class="eta-start">🕗 Salgo a las <input type="time" id="route-start" onchange="cpSetRouteStart(this.value)"></label>
           <div class="eta-btn" id="wa-all" onclick="cpWaAll()">📲 Avisar a todos</div>
           <div class="eta-btn alt" onclick="cpWaMsgToggle()">✏ Mensaje</div>
+          <div class="eta-btn alt" id="cpx-push-times" onclick="cpxPushTimes()">📅 Pasar horarios a la Agenda</div>
         </div>
         <div id="wa-msg-box" style="display:none;padding:0 2px 10px">
           <textarea id="wa-msg" rows="4" onchange="cpWaMsgSave(this.value)" style="width:100%;box-sizing:border-box;background:var(--card2,rgba(255,255,255,.05));color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px;font-size:12px;font-family:inherit"></textarea>
@@ -10373,6 +10374,41 @@ window.showUserMenu=function(){
     d.querySelector('select').onchange=e=>{ LS.set('cpx_near_m',e.target.value); toast('Se aplica en la próxima agenda automática'); };
   }
 };
+})();
+
+/* ═══ Horarios de la ruta (con traslados) → Agenda ═══ */
+(function(){
+'use strict';
+const r5=m=>Math.round(m/5)*5;
+const mm=t=>{ if(!t) return null; const [h,m]=String(t).split(':').map(Number); return h*60+(m||0); };
+function plan(){
+  const jobs=(typeof _recorridoJobs!=='undefined'&&_recorridoJobs)||[]; if(!jobs.length) return [];
+  const etas=routeEtas(jobs), day=schedule[routeDate]||[];
+  return jobs.map((j,i)=>{ const e=day[j.idx]; if(!e||j.status==='done') return null;
+    return {e,j,a:_hm(r5(etas[i])),b:_hm(r5(etas[i]+visitMinutes(j.client,j))),diff:(mm(e.time)==null?999:Math.abs(mm(e.time)-r5(etas[i])))}; }).filter(Boolean);
+}
+window.cpxPushTimes=function(){
+  const pl=plan(); if(!pl.length){ toast('Primero generá el recorrido'); return; }
+  const ch=pl.filter(x=>x.e.time!==x.a||x.e.endTime!==x.b); if(!ch.length){ toast('✅ La Agenda ya tiene estos horarios'); return; }
+  const d=routeDate, ups=[];
+  ch.forEach(x=>{ x.e.time=x.a; x.e.endTime=x.b; if(x.e.supabase_id) ups.push({id:x.e.supabase_id,a:x.a,b:x.b}); });
+  try{ dbSave(); }catch(_){}
+  ups.forEach(u=>{ const p={supabaseId:u.id,newDate:d,newTime:u.a,newEnd:u.b};
+    sb.from('trabajos').update({hora_inicio:u.a,hora_fin:u.b}).eq('id',u.id).then(({error})=>{ if(error) queueSync('reschedule',p); }).catch(()=>queueSync('reschedule',p)); });
+  try{ renderRoute(); renderToday(); renderCalendar(); }catch(_){}
+  toast('📅 '+ch.length+' horarios actualizados en la Agenda (con traslados)');
+};
+function warn(){
+  const panel=document.getElementById('recorrido-panel'); if(!panel) return;
+  let w=document.getElementById('cpx-rt-warn');
+  const pl=plan(), bad=pl.filter(x=>x.diff>10);
+  if(!bad.length){ if(w) w.style.display='none'; return; }
+  if(!w){ w=document.createElement('div'); w.id='cpx-rt-warn'; w.style.cssText='margin:0 0 10px;padding:10px 12px;border-radius:10px;background:rgba(224,138,0,.14);border:1px solid rgba(224,138,0,.5);font-size:12px;line-height:1.4'; const card=panel.querySelector('.recorrido-card'); card.parentNode.insertBefore(w,card); }
+  w.style.display='block';
+  w.innerHTML='⚠ <b>'+bad.length+' visita(s)</b> tienen en la Agenda una hora distinta a la de esta ruta (que sí cuenta los traslados). <span style="color:var(--c6,#7bbde8);font-weight:800;cursor:pointer;white-space:nowrap" role="button" tabindex="0" onclick="cpxPushTimes()">Pasar horarios a la Agenda</span>';
+}
+const _rr=window.renderRoute;
+if(typeof _rr==='function') window.renderRoute=function(){ const r=_rr.apply(this,arguments); try{ warn(); }catch(e){} return r; };
 })();
 
 </script>
