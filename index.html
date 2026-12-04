@@ -35,6 +35,15 @@
   document.head.appendChild(link);
 })();
 
+// ── Alto real de la pantalla: en algunos celulares, al abrir la app, 100vh es más alto que lo visible y la barra de abajo queda tapada ──
+(function(){
+  function setH(){ const h=window.innerHeight; if(h>200) document.documentElement.style.setProperty('--app-h',Math.round(h)+'px'); }
+  setH();
+  ['resize','orientationchange','pageshow','focus','load'].forEach(e=>window.addEventListener(e,setH));
+  document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ setH(); setTimeout(setH,300); } });
+  [50,250,700,1500,3000].forEach(t=>setTimeout(setH,t));
+})();
+
 // ── PWA: Service Worker (archivo sw.js real; los blob: no se pueden registrar) ──
 if('serviceWorker' in navigator){
   // La versión del caché vive en sw.js (CACHE). Subirla ahí en cada deploy.
@@ -60,13 +69,17 @@ if('serviceWorker' in navigator){
     })
     .catch(err => console.warn('[SW] Error:', err));
 
-  // Cuando el SW nuevo toma control, recargar UNA vez para mostrar
-  // siempre la versión más reciente sin intervención manual.
-  let _swRefreshing = false;
+  // El SW sirve siempre la versión más nueva desde la red: al abrir la app ya se carga lo último.
+  // Por eso NO se recarga sola (eso hacía que la app "se cerrara y volviera a cargar" al abrirla).
+  // Solo si la app lleva un rato abierta y quedó vieja, se avisa con un cartelito para actualizar a gusto.
+  const _swHadCtl = !!navigator.serviceWorker.controller, _swT0 = Date.now();
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if(_swRefreshing) return;
-    _swRefreshing = true;
-    location.reload();
+    if(!_swHadCtl || Date.now()-_swT0 < 120000) return;   // primera instalación o recién abierta: nada que hacer
+    if(document.getElementById('cp-upd')) return;
+    const b=document.createElement('div'); b.id='cp-upd';
+    b.style.cssText='position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:99980;background:#0a4174;color:#fff;border:1px solid #7bbde8;border-radius:12px;padding:10px 14px;font:600 13px system-ui;display:flex;justify-content:space-between;align-items:center;gap:10px;box-shadow:0 6px 20px rgba(0,0,0,.4)';
+    b.innerHTML='<span>🔄 Hay una versión nueva</span><button style="background:#7bbde8;color:#001d39;border:0;border-radius:8px;padding:8px 12px;font-weight:800" onclick="location.reload()">Actualizar</button>';
+    document.body.appendChild(b);
   });
 }
 </script>
@@ -140,7 +153,7 @@ html[data-theme="light"] .leaflet-control-zoom a{background:#ffffff!important;co
 html,body{height:100%;overflow:hidden;background:#001D39;color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 
 /* ── APP SHELL ── */
-#app{height:100vh;height:100dvh;display:flex;flex-direction:column;max-width:480px;margin:0 auto;background:var(--bg);overflow:hidden;position:relative}
+#app{height:100vh;height:100dvh;height:var(--app-h,100dvh);display:flex;flex-direction:column;max-width:480px;margin:0 auto;background:var(--bg);overflow:hidden;position:relative}
 .bnav{position:relative;z-index:50}
 
 /* ── TOPBAR ── */
@@ -10126,7 +10139,7 @@ window.showUserMenu=function(){
    '<div class="cpx-row"><span>🔍 Buscar clientes, trabajos y notas</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxSearch()">Buscar</button></div>'+
    '<div class="cpx-row"><span>🔑 Cambiar mi PIN</span><button class="cpx-btn g" onclick="cpxPinForm()">Cambiar</button></div>'+
    '<div class="cpx-row"><span>🔒 Pedir PIN al volver a la app</span>'+sel('cpx-lock',LS.get('cpx_lock_min','15'),[[0,'Nunca'],[1,'1 min'],[5,'5 min'],[15,'15 min'],[60,'1 hora']])+'</div>'+
-   '<div class="cpx-row"><span>⏱ Cerrar sesión si no uso la app</span>'+sel('cpx-idle',LS.get('cpx_idle_h','12'),[[0,'Nunca'],[4,'4 horas'],[12,'12 horas'],[24,'24 horas'],[72,'3 días']])+'</div>'+
+   '<div class="cpx-row"><span>⏱ Cerrar sesión si no uso la app</span>'+sel('cpx-idle',LS.get('cpx_idle_h','72'),[[0,'Nunca'],[4,'4 horas'],[12,'12 horas'],[24,'24 horas'],[72,'3 días']])+'</div>'+
    '<div class="cpx-row" style="border:0"><button class="cpx-btn r" style="width:100%" onclick="cpxCloseSheet();cpxLogout()">Cerrar sesión</button></div>');
   h.querySelector('#cpx-lock').onchange=e=>LS.set('cpx_lock_min',e.target.value);
   h.querySelector('#cpx-idle').onchange=e=>LS.set('cpx_idle_h',e.target.value);
@@ -10192,7 +10205,7 @@ document.addEventListener('visibilitychange',()=>{
   if(typeof currentUser==='undefined'||!currentUser) return;
   if(document.visibilityState==='hidden'){ _hiddenAt=Date.now(); LS.set('cpx_last_act',String(_hiddenAt)); return; }
   const now=Date.now();
-  const idleH=+LS.get('cpx_idle_h','12'), last=+LS.get('cpx_last_act',String(now));
+  const idleH=+LS.get('cpx_idle_h','72'), last=+LS.get('cpx_last_act',String(now));
   if(idleH>0 && now-last>idleH*3600000 && !(typeof syncQueue!=='undefined'&&syncQueue.length)){ hardLogout(); return; }
   const lockM=+LS.get('cpx_lock_min','15');
   if(lockM>0 && _hiddenAt && now-_hiddenAt>lockM*60000 && navigator.onLine) showLock();
