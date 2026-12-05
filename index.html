@@ -3950,7 +3950,8 @@ function saveDetalleLimpieza(){
   if(valor!=null && valor!==(e.price??getClientById(e.clientId)?.price)) e.price=valor;
   const ci={ tipo:document.getElementById('dl-tipo').value||null, manoObra:num('dl-mo'),
              gastos:nz(num('dl-gastos')), trabajoExtra:nz(num('dl-extra')), ventaProductos:nz(num('dl-prod')) };
-  e.cierre = Object.values(ci).some(v=>v!=null) ? ci : null;
+  const _cob=(e.cierre&&e.cierre.cobrado)?{cobrado:true,cobradoFecha:e.cierre.cobradoFecha||null}:null;   // el cobro no se pierde al editar el detalle
+  e.cierre = Object.values(ci).some(v=>v!=null) ? Object.assign(ci,_cob||{}) : (_cob||null);
   dbSave();
   closeModal('detlimp');
   toast('✓ Detalle del trabajo guardado');
@@ -10938,6 +10939,65 @@ window.cpxShopAdd=function(){
     commitManualOrder(ordered);   // la deja en el lugar elegido (orden manual)
     toast('🛒 Parada agregada — la hora de llegada ya cuenta el traslado');
   };
+};
+})();
+
+</script>
+<script id="mejoras10">
+/* ═══ Cobranzas: visitas hechas y todavía sin cobrar (solo admin) ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const KD='cpx_cob_desde';
+const $=n=>'$'+Math.round(n).toLocaleString('es-AR');
+const desde=()=>{ let v=null; try{ v=localStorage.getItem(KD); }catch(e){} if(!v){ v=TODAY_KEY; try{ localStorage.setItem(KD,v); }catch(e){} } return v; };
+const days=d=>Math.max(0,Math.round((new Date(TODAY_KEY+'T00:00:00')-new Date(d+'T00:00:00'))/864e5));
+function pendientes(){
+  const from=desde(), by={};
+  Object.keys(schedule).forEach(d=>{ if(d<from) return; (schedule[d]||[]).forEach(e=>{
+    if(e.status!=='done'||(e.cierre&&e.cierre.cobrado)) return;
+    const c=getClientById(e.clientId); if(!c||c.deleted) return;
+    const m=jobIncome(e,c); if(!(m>0)) return;
+    (by[c.id]=by[c.id]||{c,v:[],tot:0}).v.push({d,e,m}); by[c.id].tot+=m; }); });
+  return Object.values(by).map(x=>(x.v.sort((a,b)=>a.d.localeCompare(b.d)),x)).sort((a,b)=>b.tot-a.tot);
+}
+function setPaid(it,val){
+  const e=it.e, ci=Object.assign({},e.cierre||{});
+  if(val){ ci.cobrado=true; ci.cobradoFecha=TODAY_KEY; } else { delete ci.cobrado; delete ci.cobradoFecha; }
+  e.cierre=Object.keys(ci).length?ci:null; dbSave();
+  if(e.supabase_id) saveTrabajoToSupabase(e,it.d).catch(()=>toast('⚠ Se guardó acá, pero no se pudo subir a la nube todavía'));
+}
+const wa=(c,items,tot)=>{ const ph=waPhone(c.phone); if(!ph){ toast('⚠ '+c.n+': teléfono vacío o no válido'); return; }
+  const nom=String(c.n).trim().split(/\s+/)[0]; const N=nom.charAt(0).toUpperCase()+nom.slice(1).toLowerCase();
+  const f=items.map(x=>{ const [y,m,d]=x.d.split('-'); return d+'/'+m; }).join(', ');
+  const t='Hola '+N+'! Te escribimos de Clean Pools SJ. Tenés pendiente de pago '+$(tot)+' ('+items.length+(items.length>1?' visitas':' visita')+': '+f+'). ¿Nos confirmás cuando lo abones? ¡Gracias!';
+  window.open('https://wa.me/'+ph+'?text='+encodeURIComponent(t),'_blank'); };
+window.cpxCobros=function(){
+  if(!admin()){ toast('Solo el administrador'); return; }
+  const draw=()=>{
+    const L=pendientes(), tot=L.reduce((a,x)=>a+x.tot,0), n=L.reduce((a,x)=>a+x.v.length,0);
+    const sh=window.__cpxSheet(`<h3>💵 Cobranzas</h3>
+      <div style="font-size:15px;font-weight:800;margin:2px 0 4px">${$(tot)} <span style="font-size:12px;font-weight:600;opacity:.7">pendiente · ${n} visita${n===1?'':'s'} · ${L.length} cliente${L.length===1?'':'s'}</span></div>
+      <div class="cpx-row"><span style="font-size:12px">Contar visitas hechas desde</span><input type="date" class="cpx-sel" id="cpx-cd" value="${desde()}"></div>
+      <div style="font-size:11px;opacity:.65;margin:-2px 2px 8px">Lo anterior a esa fecha se da por cobrado. Una visita cuenta como pendiente apenas la marcás completada.</div>
+      <div id="cpx-cl">${L.length?L.map((x,i)=>`<details class="cpx-sr" style="display:block"><summary style="cursor:pointer;list-style:none"><b>${E(x.c.n)}</b> · <b>${$(x.tot)}</b><small>${x.v.length} visita${x.v.length>1?'s':''} · la más vieja hace ${days(x.v[0].d)} días</small></summary>
+        <div style="margin-top:6px">${x.v.map((v,k)=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:12px"><span>${E(v.d.split('-').reverse().join('/'))} · ${$(v.m)}</span><button class="cpx-btn g" data-one="${i}:${k}" style="padding:4px 10px">Cobrado</button></div>`).join('')}
+        <div style="display:flex;gap:8px;margin-top:6px"><button class="cpx-btn" data-all="${i}" style="flex:1">✓ Cobrado todo</button><button class="cpx-btn g" data-wa="${i}" style="flex:1">💬 Recordar</button></div></div></details>`).join(''):'<div style="padding:16px;text-align:center">✅ No hay cobros pendientes</div>'}</div>`);
+    sh.querySelector('#cpx-cd').onchange=e=>{ try{ localStorage.setItem(KD,e.target.value||TODAY_KEY); }catch(_){} draw(); };
+    const undo=(its,msg)=>cpSnack(msg,'Deshacer',()=>{ its.forEach(it=>setPaid(it,false)); toast('↩ Vuelve a pendiente'); try{ renderFinanzas&&0; }catch(_){} });
+    sh.querySelectorAll('[data-one]').forEach(b=>b.onclick=()=>{ const [i,k]=b.dataset.one.split(':').map(Number), it=L[i].v[k]; setPaid(it,true); undo([it],'Cobrado '+$(it.m)); draw(); });
+    sh.querySelectorAll('[data-all]').forEach(b=>b.onclick=()=>{ const x=L[+b.dataset.all]; x.v.forEach(it=>setPaid(it,true)); undo(x.v,x.c.n+' · '+$(x.tot)+' cobrado'); draw(); });
+    sh.querySelectorAll('[data-wa]').forEach(b=>b.onclick=()=>{ const x=L[+b.dataset.wa]; wa(x.c,x.v,x.tot); });
+    sh.querySelectorAll('details').forEach(d=>{ d.open=L.length===1; });
+  };
+  draw();
+};
+const _menu=window.showUserMenu;
+if(typeof _menu==='function') window.showUserMenu=function(){
+  const r=_menu.apply(this,arguments);
+  try{ if(admin()){ const sh=document.querySelector('.cpx-sh'); if(sh){ const tot=pendientes().reduce((a,x)=>a+x.tot,0), last=sh.lastElementChild, d=document.createElement('div'); d.className='cpx-row'; d.innerHTML='<span>💵 Cobranzas'+(tot?' · '+$(tot):'')+'</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxCobros()">Abrir</button>'; sh.insertBefore(d,last); } } }catch(e){}
+  return r;
 };
 })();
 
