@@ -9727,7 +9727,7 @@ window.cpRetryPending=async function(){
 };
 window.addEventListener('online',()=>setTimeout(cpRetryPending,1500));
 
-window.cpOrderRoute=orderRoute; window.cpFarRoute=farRoute; window.cpPathKm=pathKm; window.cpPathMin=pathMin; window.cpRoadKm=(a,b)=>roadKm(a,b).km; window.cpTravelMin=(a,b)=>travelBetween(a,b).min;
+window.cpOrderRoute=orderRoute; window.cpFarRoute=farRoute; window.cpPathKm=pathKm; window.cpPathMin=pathMin; window.cpRoadKm=(a,b)=>roadKm(a,b).km; window.cpTravelMin=(a,b)=>travelBetween(a,b).min; window.cpRoadReal=(a,b)=>roadKm(a,b).real;
 // botón en Agenda: solo para quien puede crear tareas
 function syncCta(){ const el=document.getElementById('cp-auto-cta'); if(el) el.style.display=(typeof canCreateTasks==='function'&&currentUser&&canCreateTasks())?'block':'none'; }
 const _showPage=window.showPage;
@@ -10838,17 +10838,53 @@ window.cpxRouteMap=function(){
     L.marker(p,{icon:L.divIcon({className:'',html:'<div style="background:'+(done?'#6b7':'#2a7de1')+';color:#fff;border-radius:50%;width:28px;height:28px;line-height:24px;text-align:center;font-weight:800;border:2px solid #fff;font-size:12px">'+(i+1)+'</div>',iconSize:[28,28],iconAnchor:[14,14]})})
       .addTo(map).bindPopup('<b>'+E(c.n)+'</b><br>Llega '+_hm(Math.round(etas[i]/5)*5)+(c.address?'<br>'+E(c.address):''));
   });
-  if(pts.length>1) L.polyline(pts,{color:'#2a7de1',weight:4,opacity:.75}).addTo(map);
+  let line=null;
+  if(pts.length>1) line=L.polyline(pts,{color:'#2a7de1',weight:3,opacity:.55,dashArray:'6 8'}).addTo(map);   // provisoria: línea recta
   if(pts.length) map.fitBounds(L.latLngBounds(pts),{padding:[28,28],maxZoom:16}); else map.setView([-31.65,-68.55],11);
   setTimeout(()=>{ try{ map.invalidateSize(); if(pts.length) map.fitBounds(L.latLngBounds(pts),{padding:[28,28],maxZoom:16}); }catch(_){} },250);
-  sh.querySelector('#cpx-rm-n').textContent=(pts.length?'Línea recta entre paradas (no es el camino real). ':'')+(sin.length?'Sin ubicación: '+sin.join(', '):'');
+  const note=sh.querySelector('#cpx-rm-n'), sinTxt=sin.length?' · Sin ubicación: '+sin.join(', '):'';
+  note.textContent=(pts.length>1?'Trazando el camino por calles…':'')+sinTxt;
+  if(pts.length>1) streets(pts).then(r=>{
+    if(!map||!el.isConnected) return;
+    if(r&&r.coords.length>1){ if(line) map.removeLayer(line); line=L.polyline(r.coords,{color:'#2a7de1',weight:5,opacity:.85}).addTo(map); note.textContent='🛣 Camino por calles · '+r.km.toFixed(1)+' km · '+Math.round(r.min)+' min manejando (sin contar las visitas)'+sinTxt; }
+    else note.textContent='⚠ No se pudo trazar por calles (sin conexión o el servidor no responde): línea recta provisoria'+sinTxt;
+  }).catch(()=>{ note.textContent='⚠ No se pudo trazar por calles: línea recta provisoria'+sinTxt; });
 };
+// camino real por calles (OSRM /route); prueba los dos servidores y guarda el último trazado
+const _rc={};
+async function streets(pts){
+  const seq=pts.filter((p,i)=>i===0||p[0]!==pts[i-1][0]||p[1]!==pts[i-1][1]);
+  if(seq.length<2) return null;
+  const key=seq.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join(';'); if(_rc[key]) return _rc[key];
+  const coords=seq.map(p=>p[1].toFixed(5)+','+p[0].toFixed(5)).join(';');
+  const bases=(typeof TRAVEL_URLS!=='undefined'?TRAVEL_URLS:['https://router.project-osrm.org/table/v1/driving/']).map(u=>u.replace('/table/v1/','/route/v1/'));
+  for(const b of bases){
+    const ctl=new AbortController(), to=setTimeout(()=>ctl.abort(),15000);
+    try{
+      const r=await fetch(b+coords+'?overview=full&geometries=geojson&continue_straight=false',{signal:ctl.signal}); if(!r.ok) throw new Error('HTTP '+r.status);
+      const d=await r.json(); if(d.code!=='Ok'||!d.routes||!d.routes[0]) throw new Error(d.code||'sin ruta');
+      const R=d.routes[0]; return _rc[key]={coords:R.geometry.coordinates.map(c=>[c[1],c[0]]),km:R.distance/1000,min:R.duration/60};
+    }catch(e){ console.warn('[Mapa] falló '+b,e&&e.message||e); } finally{ clearTimeout(to); }
+  }
+  return null;
+}
+// ¿las distancias de la ruta salen de calles reales o son estimadas?
+function marcarKm(){
+  try{
+    const jobs=(typeof _cpListJobs!=='undefined'&&_cpListJobs)||[]; if(!jobs.length||!window.cpRoadReal) return;
+    const b=(typeof baseLocation!=='undefined'&&baseLocation)?[baseLocation.lat||baseLocation[0],baseLocation.lng||baseLocation[1]]:null;
+    let prev=b, total=0, real=0;
+    jobs.forEach((j,i)=>{ if(!validCoord(j.client.lat,j.client.lng)) return; const p=[j.client.lat,j.client.lng]; if(prev&&!(typeof cpIsFollower==='function'&&cpIsFollower(jobs,i))){ total++; if(cpRoadReal(prev,p)) real++; } prev=p; });
+    ['r-km','rc-km'].forEach(id=>{ const el=document.getElementById(id); if(!el) return; el.querySelectorAll('.cpx-km').forEach(x=>x.remove());
+      const t=total===0?'':(real===total?' 🛣':' ≈'); if(!t) return; const sp=document.createElement('span'); sp.className='cpx-km'; sp.style.cssText='font-size:11px;font-weight:700;opacity:.8'; sp.textContent=t; sp.title=real===total?'Distancias por calles reales':'Algunas distancias son estimadas ('+real+' de '+total+' tramos con calles reales). Se completan solas con internet.'; el.appendChild(sp); });
+  }catch(e){}
+}
 function addBtn(){
   const bar=document.querySelector('#recorrido-panel .eta-bar'); if(!bar||document.getElementById('cpx-map-btn')) return;
   const b=document.createElement('div'); b.className='eta-btn alt'; b.id='cpx-map-btn'; b.textContent='🗺 Mapa'; b.onclick=()=>cpxRouteMap(); bar.appendChild(b);
 }
 const _rr=window.renderRoute;
-if(typeof _rr==='function') window.renderRoute=function(){ const r=_rr.apply(this,arguments); try{ addBtn(); }catch(e){} return r; };
+if(typeof _rr==='function') window.renderRoute=function(){ const r=_rr.apply(this,arguments); try{ addBtn(); marcarKm(); }catch(e){} return r; };
 })();
 
 </script>
