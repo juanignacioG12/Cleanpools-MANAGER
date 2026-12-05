@@ -4,3 +4,9 @@
 - db_auditoria_backups_indices: auditoría de cambios, respaldo diario (pg_cron 06:00 UTC), índices, restricciones
 - errores_app: registro de errores de la app
 - Función Edge `auth-pin` (login, verify_pin, change_pin, set_pin, sync_rol): se edita desde el panel de Supabase > Edge Functions
+
+## Precios solo admin (2026-12-04)
+- `clientes.precio` y `trabajos.precio` quedan siempre en NULL. Los valores viven en `precios_clientes` / `precios_trabajos` (RLS: solo admin).
+- Trigger `cp_a_precio_divert` (BEFORE INSERT/UPDATE): lo que la app escribe en `precio` se guarda en la tabla aparte; un no-admin que intente cambiarlo recibe error.
+- La app (admin) vuelve a juntar los precios al leer (`cpPx`). El empleado nunca los recibe.
+- Respaldo diario incluye las dos tablas. Para revertir: `supabase-precios-admin-REVERTIR.sql`.
