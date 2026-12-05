@@ -10660,5 +10660,69 @@ setInterval(mark,2000); mark();
 })();
 
 </script>
+<script id="mejoras6">
+/* ═══ Clientes duplicados: aviso al crear + revisión de los que ya están ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+const toks=s=>norm(s).split(' ').filter(t=>t.length>1);
+function lev(a,b){ const m=a.length,n=b.length; if(!m) return n; if(!n) return m; let p=Array.from({length:n+1},(_,j)=>j);
+  for(let i=1;i<=m;i++){ let c=[i]; for(let j=1;j<=n;j++) c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1)); p=c; } return p[n]; }
+const digits=s=>String(s||'').replace(/\D/g,'');
+function distM(a,b){ if(!validCoord(a.lat,a.lng)||!validCoord(b.lat,b.lng)) return 1e9; const R=6371000,r=x=>x*Math.PI/180;
+  const dl=r(b.lat-a.lat),dg=r(b.lng-a.lng),h=Math.sin(dl/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dg/2)**2; return 2*R*Math.asin(Math.sqrt(h)); }
+// por qué se parecen (o '' si no)
+function why(a,b){
+  const na=norm(a.n), nb=norm(b.n), out=[];
+  const pa=digits(a.phone).slice(-8), pb=digits(b.phone).slice(-8);
+  if(pa.length>=8&&pa===pb) out.push('mismo teléfono');
+  if(na&&nb){
+    const ta=toks(a.n).sort().join(' '), tb=toks(b.n).sort().join(' ');
+    const r=1-lev(na,nb)/Math.max(na.length,nb.length);
+    if(ta&&ta===tb) out.push('mismo nombre en otro orden');
+    else if(r>=0.86&&Math.min(na.length,nb.length)>=5) out.push('nombre muy parecido');
+  }
+  if(distM(a,b)<=15){ const A=new Set(toks(a.n)); if(toks(b.n).some(t=>A.has(t))) out.push('misma ubicación y apellido/nombre en común'); }
+  return out.join(' · ');
+}
+const live=()=>clients.filter(c=>!c.deleted);
+window.cpxSimilares=function(cand,excludeId){
+  return live().filter(c=>String(c.id)!==String(excludeId||'')).map(c=>({c,w:why(cand,c)})).filter(x=>x.w);
+};
+// ── aviso al crear
+const _save=window.saveCliente;
+if(typeof _save==='function') window.saveCliente=function(){
+  try{
+    const g=id=>(document.getElementById(id)||{}).value||'';
+    if(!g('nc-editid')&&!window.__cpxDupOk){
+      const lat=parseFloat(String(g('nc-lat-vis')||g('nc-lat')).replace(',','.')), lng=parseFloat(String(g('nc-lng-vis')||g('nc-lng')).replace(',','.'));
+      const sim=cpxSimilares({n:g('nc-nombre').trim(),phone:g('nc-tel'),lat,lng}).slice(0,4);
+      if(sim.length){
+        const txt=sim.map(x=>'• '+x.c.n+(x.c.phone?' ('+x.c.phone+')':'')+' — '+x.w).join('\n');
+        if(!confirm('Ya hay clientes parecidos:\n\n'+txt+'\n\n¿Crear este cliente igual?')) return;
+      }
+    }
+  }catch(e){ console.warn('[dup]',e); }
+  return _save.apply(this,arguments);
+};
+// ── revisión de los existentes
+window.cpxDupList=function(){
+  const L=live(), pairs=[];
+  for(let i=0;i<L.length;i++) for(let j=i+1;j<L.length;j++){ const w=why(L[i],L[j]); if(w) pairs.push([L[i],L[j],w]); }
+  const row=c=>`<div style="flex:1;min-width:0"><b>${E(c.n)}</b><div style="font-size:11px;opacity:.7">${E([c.phone,c.zone,c.address&&c.address!==c.zone?c.address:''].filter(Boolean).join(' · '))}</div></div>`;
+  window.__cpxSheet(`<h3>🧬 Posibles duplicados</h3><div style="font-size:11px;opacity:.7;margin-bottom:8px">Solo avisa: nada se borra ni se junta solo. Si es el mismo cliente, borrá el sobrante desde su ficha. (Vecinos distintos con el mismo apellido pueden aparecer.)</div>`
+   +(pairs.length?pairs.slice(0,40).map(p=>`<div class="cpx-sr" style="display:block"><div style="font-size:11px;color:#e08a00;font-weight:700;margin-bottom:4px">${E(p[2])}</div><div style="display:flex;gap:10px">${row(p[0])}${row(p[1])}</div></div>`).join('')+(pairs.length>40?`<div style="font-size:11px;opacity:.7;padding:6px">…y ${pairs.length-40} más</div>`:''):'<div style="padding:14px;text-align:center">✅ No se encontraron duplicados</div>'));
+};
+const _menu=window.showUserMenu;
+if(typeof _menu==='function') window.showUserMenu=function(){
+  const r=_menu.apply(this,arguments);
+  try{ if(admin()){ const sh=document.querySelector('.cpx-sh'); if(sh){ const last=sh.lastElementChild, d=document.createElement('div'); d.className='cpx-row'; d.innerHTML='<span>🧬 Clientes duplicados</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxDupList()">Revisar</button>'; sh.insertBefore(d,last); } } }catch(e){}
+  return r;
+};
+})();
+
+</script>
 </body>
 </html>
