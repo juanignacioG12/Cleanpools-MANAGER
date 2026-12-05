@@ -13,3 +13,4 @@
 
 ## Stock (2026-12-04)
 - Tabla `stock` (nombre, unidad, cantidad, minimo). Staff lee y ajusta la cantidad; solo admin crea, cambia nombre/unidad/mínimo y elimina (trigger `cp_stock_guard`). Va en el respaldo diario.
+- `stock.consumo_plus`: lo que se descuenta solo en cada mantenimiento Plus. RPC `stock_mover(id, delta)` (staff) suma/resta sin bajar de 0. La app guarda lo usado en `trabajos.cierre.quimicos` (+ `qdesc`) para poder devolverlo si la visita se deshace.
