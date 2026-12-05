@@ -10724,5 +10724,78 @@ if(typeof _menu==='function') window.showUserMenu=function(){
 })();
 
 </script>
+<script id="mejoras7">
+/* ═══ Papelera: deshacer al borrar tareas + clientes eliminados (restaurar) ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const KEY='cpx_trash_v1', MAXD=30*864e5;
+const load=()=>{ try{ const a=JSON.parse(localStorage.getItem(KEY)||'[]'); return a.filter(x=>Date.now()-x.ts<MAXD); }catch(e){ return []; } };
+const save=a=>{ try{ localStorage.setItem(KEY,JSON.stringify(a.slice(-100))); }catch(e){} };
+const clone=o=>JSON.parse(JSON.stringify(o));
+let uid=0;
+function stash(d,e){ const it={id:Date.now()+'-'+(uid++),ts:Date.now(),d,e:clone(e)}; delete it.e.supabase_id; const a=load(); a.push(it); save(a); return it; }
+function repaint(){ try{ renderCalendar(); renderToday(); renderRoute(); if(document.getElementById('pg-agenda').classList.contains('on')) renderAgendaList(selectedDate); }catch(e){} }
+async function restoreTask(it){
+  const cl=getClientById(it.e.clientId);
+  if(!cl||cl.deleted){ toast('⚠ El cliente de esa tarea ya no existe'); return false; }
+  const job=Object.assign({},it.e); delete job.supabase_id; job._lid=_nextJobLid++;
+  (schedule[it.d]=schedule[it.d]||[]).push(job); dbSave(); repaint();
+  try{
+    await saveTrabajoToSupabase(job,it.d);
+    if(job.supabase_id&&Array.isArray(job.asignaciones)&&job.asignaciones.length)
+      await Promise.all(job.asignaciones.map(a=>sb.from('asignaciones').insert({trabajo_id:job.supabase_id,user_id:a.user_id})));
+  }catch(err){ console.warn('[papelera] restaurar',err); toast('↩ Restaurada acá; se sube a la nube cuando haya conexión'); }
+  save(load().filter(x=>x.id!==it.id)); repaint(); return true;
+}
+// ── deshacer: tarea suelta
+const _rm=window.asRemoveFromDay;
+if(typeof _rm==='function') window.asRemoveFromDay=function(){
+  let it=null;
+  try{ if(asCtx){ const e=(schedule[asCtx.dateKey]||[])[asCtx.idx]; if(e) it=stash(asCtx.dateKey,e); } }catch(_){}
+  const p=_rm.apply(this,arguments);
+  if(it) cpSnack('Tarea eliminada','Deshacer',()=>restoreTask(it).then(ok=>{ if(ok) toast('↩ Tarea restaurada'); }));
+  return p;
+};
+// ── deshacer: esta y las siguientes de una repetición
+const _rf=window.asRemoveRecurrenceFuture;
+if(typeof _rf==='function') window.asRemoveRecurrenceFuture=function(){
+  const its=[];
+  try{ if(asCtx){ const e0=(schedule[asCtx.dateKey]||[])[asCtx.idx]; if(e0&&e0.recurrenceId) Object.keys(schedule).forEach(d=>{ if(d>=asCtx.dateKey) (schedule[d]||[]).forEach(x=>{ if(x.recurrenceId===e0.recurrenceId) its.push(stash(d,x)); }); }); } }catch(_){}
+  const p=_rf.apply(this,arguments);
+  if(its.length) cpSnack(its.length+' tareas eliminadas','Deshacer',async()=>{ let n=0; for(const it of its){ if(await restoreTask(it)) n++; } toast('↩ '+n+' tareas restauradas'); });
+  return p;
+};
+// ── papelera (menú, solo admin)
+async function restoreClient(id,btn){
+  btn.disabled=true; btn.textContent='…';
+  try{ const {error}=await sb.from('clientes').update({deleted:false}).eq('id',id); if(error) throw error;
+    await syncFromSupabase(); toast('↩ Cliente restaurado'); btn.textContent='✓'; }
+  catch(e){ btn.disabled=false; btn.textContent='Restaurar'; toast('⚠ No se pudo restaurar: '+(e.message||e)); }
+}
+window.cpxTrash=async function(){
+  const tasks=load().reverse();
+  const sh=window.__cpxSheet('<h3>🗑 Papelera</h3><div style="font-size:11px;opacity:.7;margin-bottom:8px">Se guarda lo eliminado hasta 30 días.</div><div class="cpx-sec">Clientes eliminados</div><div id="cpx-tc"><div style="padding:8px;opacity:.7">Cargando…</div></div><div class="cpx-sec">Tareas eliminadas en este dispositivo</div><div id="cpx-tt"></div>');
+  const tt=sh.querySelector('#cpx-tt');
+  tt.innerHTML=tasks.length?tasks.slice(0,40).map(it=>{ const c=getClientById(it.e.clientId); return `<div class="cpx-sr"><b>${E(c?c.n:'(cliente borrado)')}</b> · ${E(it.d)} ${E(it.e.time||'')}<small>Eliminada ${new Date(it.ts).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</small><button class="cpx-btn g" data-t="${E(it.id)}">Restaurar</button></div>`; }).join(''):'<div style="padding:8px;opacity:.7">Nada por ahora</div>';
+  tt.querySelectorAll('button[data-t]').forEach(b=>b.onclick=async()=>{ const it=load().find(x=>x.id===b.dataset.t); if(!it) return; b.disabled=true; if(await restoreTask(it)){ b.textContent='✓'; toast('↩ Tarea restaurada'); } else b.disabled=false; });
+  const tc=sh.querySelector('#cpx-tc');
+  try{
+    const {data,error}=await sb.from('clientes').select('id,nombre,zona,telefono,updated_at').eq('deleted',true).order('updated_at',{ascending:false}).limit(60);
+    if(error) throw error;
+    tc.innerHTML=(data&&data.length)?data.map(c=>`<div class="cpx-sr"><b>${E(c.nombre)}</b><small>${E([c.zona,c.telefono].filter(Boolean).join(' · '))}</small><button class="cpx-btn g" data-c="${E(c.id)}">Restaurar</button></div>`).join(''):'<div style="padding:8px;opacity:.7">Ningún cliente eliminado</div>';
+    tc.querySelectorAll('button[data-c]').forEach(b=>b.onclick=()=>restoreClient(b.dataset.c,b));
+  }catch(e){ tc.innerHTML='<div style="padding:8px;opacity:.7">No se pudo consultar (sin conexión)</div>'; }
+};
+const _menu=window.showUserMenu;
+if(typeof _menu==='function') window.showUserMenu=function(){
+  const r=_menu.apply(this,arguments);
+  try{ if(admin()){ const sh=document.querySelector('.cpx-sh'); if(sh){ const last=sh.lastElementChild, d=document.createElement('div'); d.className='cpx-row'; d.innerHTML='<span>🗑 Papelera</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxTrash()">Abrir</button>'; sh.insertBefore(d,last); } } }catch(e){}
+  return r;
+};
+})();
+
+</script>
 </body>
 </html>
