@@ -8922,7 +8922,9 @@ function durationMin(c){ return (typeof visitMinutes==='function')?visitMinutes(
 
 // ── TRASLADOS: tiempos reales por calle (OSRM / OpenStreetMap) con caché en el teléfono ──
 // Si el servicio no responde o no hay conexión, se estima: distancia en línea × 1,35 (calles) a 32 km/h.
-const TRAVEL_URL='https://router.project-osrm.org/table/v1/driving/';
+// Dos servidores públicos de OSRM: si el primero no responde, se prueba el segundo (el último que anduvo va primero).
+const TRAVEL_URLS=['https://router.project-osrm.org/table/v1/driving/','https://routing.openstreetmap.de/routed-car/table/v1/driving/'];
+const TRAVEL_URL=TRAVEL_URLS[0];
 let TC={}, TD={}, tcLoaded=false, tcDirty=false;   // TC: minutos por calle · TD: metros por calle
 async function tcLoad(){ if(tcLoaded) return; tcLoaded=true; try{ const v=await idbGet('travel_v1'); if(v&&typeof v==='object') TC=v; const w=await idbGet('travel_d_v1'); if(w&&typeof w==='object') TD=w; }catch(e){} }
 function tcSave(){
@@ -8945,14 +8947,20 @@ function roadKm(a,b){
 }
 async function osrmTable(pts){
   const coords=pts.map(p=>p[1].toFixed(5)+','+p[0].toFixed(5)).join(';');
-  const ctl=new AbortController(), to=setTimeout(()=>ctl.abort(),15000);
-  try{
-    const r=await fetch(TRAVEL_URL+coords+'?annotations=duration,distance',{signal:ctl.signal});
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    const d=await r.json();
-    if(d.code!=='Ok'||!d.durations) throw new Error(d.code||'sin datos');
-    return {dur:d.durations,dist:d.distances||null};
-  } finally { clearTimeout(to); }
+  let lastErr=null;
+  for(let k=0;k<TRAVEL_URLS.length;k++){
+    const base=TRAVEL_URLS[k], ctl=new AbortController(), to=setTimeout(()=>ctl.abort(),k===0?12000:15000);
+    try{
+      const r=await fetch(base+coords+'?annotations=duration,distance',{signal:ctl.signal});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      const d=await r.json();
+      if(d.code!=='Ok'||!d.durations) throw new Error(d.code||'sin datos');
+      if(k>0){ TRAVEL_URLS.unshift(TRAVEL_URLS.splice(k,1)[0]); }   // el que respondió pasa a ser el primero
+      return {dur:d.durations,dist:d.distances||null};
+    }catch(e){ lastErr=e; console.warn('[Traslados] falló '+base+':',e&&e.message||e); }
+    finally{ clearTimeout(to); }
+  }
+  throw lastErr||new Error('sin servicio de rutas');
 }
 // Trae (y guarda) los tiempos entre TODOS los puntos que todavía no se conocen.
 // Devuelve {ok, pedidos, fallidos}. Nunca lanza: ante cualquier falla, queda la estimación.
