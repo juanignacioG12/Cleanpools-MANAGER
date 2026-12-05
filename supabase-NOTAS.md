@@ -10,3 +10,6 @@
 - Trigger `cp_a_precio_divert` (BEFORE INSERT/UPDATE): lo que la app escribe en `precio` se guarda en la tabla aparte; un no-admin que intente cambiarlo recibe error.
 - La app (admin) vuelve a juntar los precios al leer (`cpPx`). El empleado nunca los recibe.
 - Respaldo diario incluye las dos tablas. Para revertir: `supabase-precios-admin-REVERTIR.sql`.
+
+## Stock (2026-12-04)
+- Tabla `stock` (nombre, unidad, cantidad, minimo). Staff lee y ajusta la cantidad; solo admin crea, cambia nombre/unidad/mínimo y elimina (trigger `cp_stock_guard`). Va en el respaldo diario.

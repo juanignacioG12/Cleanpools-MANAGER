@@ -11002,5 +11002,66 @@ if(typeof _menu==='function') window.showUserMenu=function(){
 })();
 
 </script>
+<script id="mejoras11">
+/* ═══ Stock de insumos (cloro, ácido, etc.) con aviso de mínimo y lista de compras ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const fmt=n=>Number(n).toLocaleString('es-AR',{maximumFractionDigits:2});
+const low=s=>s.minimo>0&&s.cantidad<=s.minimo;
+let rows=[];
+async function load(){
+  const {data,error}=await sb.from('stock').select('*').eq('deleted',false).order('nombre');
+  if(error) throw error; rows=data||[]; return rows;
+}
+async function setQty(s,q,redraw){
+  q=Math.max(0,Math.round(q*100)/100); const old=s.cantidad; s.cantidad=q; redraw();
+  const {error}=await sb.from('stock').update({cantidad:q}).eq('id',s.id);
+  if(error){ s.cantidad=old; redraw(); toast('⚠ No se pudo guardar: '+error.message); }
+}
+function compras(){ return rows.filter(low).map(s=>({s,falta:Math.max(0,(s.minimo*2)-s.cantidad)})); }
+window.cpxStock=async function(){
+  const sh=window.__cpxSheet('<h3>📦 Stock</h3><div id="cpx-st"><div style="padding:10px;opacity:.7">Cargando…</div></div>');
+  const box=sh.querySelector('#cpx-st');
+  const draw=()=>{
+    const lb=compras();
+    box.innerHTML=(lb.length?`<div style="background:rgba(224,138,0,.14);border:1px solid rgba(224,138,0,.5);border-radius:10px;padding:8px 10px;font-size:12px;margin-bottom:8px"><b>⚠ Para comprar:</b> ${lb.map(x=>E(x.s.nombre)+' ('+fmt(x.s.cantidad)+' '+E(x.s.unidad)+')').join(' · ')}
+        <div style="display:flex;gap:8px;margin-top:6px"><button class="cpx-btn g" id="cpx-sl" style="flex:1">📋 Copiar lista</button><button class="cpx-btn g" id="cpx-sc" style="flex:1">🛒 Parada de compras</button></div></div>`:'')
+      +(rows.length?rows.map((s,i)=>`<div class="cpx-sr" style="display:flex;align-items:center;gap:8px"><div style="flex:1;min-width:0"><b>${E(s.nombre)}</b>${low(s)?' <span style="color:#e08a00;font-weight:800">⚠ bajo</span>':''}<small>${s.minimo>0?'Mínimo '+fmt(s.minimo)+' '+E(s.unidad):'Sin mínimo'}</small></div>
+          <button class="cpx-btn g" data-m="${i}" style="padding:6px 12px" aria-label="Restar">−</button><span data-q="${i}" role="button" style="min-width:54px;text-align:center;font-weight:800;cursor:pointer" title="Tocá para escribir la cantidad">${fmt(s.cantidad)} <small style="display:inline">${E(s.unidad)}</small></span><button class="cpx-btn g" data-p="${i}" style="padding:6px 12px" aria-label="Sumar">+</button>${admin()?`<button class="cpx-btn g" data-e="${i}" style="padding:6px 8px" aria-label="Editar">⚙</button>`:''}</div>`).join(''):'<div style="padding:14px;text-align:center;opacity:.75">'+(admin()?'Todavía no cargaste insumos. Tocá "+ Nuevo insumo".':'Todavía no hay insumos cargados.')+'</div>')
+      +(admin()?'<button class="cpx-btn" style="width:100%;margin-top:10px" id="cpx-sn">+ Nuevo insumo</button>':'');
+    box.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{ const s=rows[+b.dataset.m]; setQty(s,s.cantidad-1,draw); });
+    box.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{ const s=rows[+b.dataset.p]; setQty(s,s.cantidad+1,draw); });
+    box.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{ const s=rows[+b.dataset.q]; const v=prompt('Cantidad de '+s.nombre+' ('+s.unidad+')',String(s.cantidad)); if(v==null) return; const n=Number(String(v).replace(',','.')); if(!(n>=0)){ toast('⚠ Número no válido'); return; } setQty(s,n,draw); });
+    box.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>edit(rows[+b.dataset.e]));
+    const nb=box.querySelector('#cpx-sn'); if(nb) nb.onclick=()=>edit(null);
+    const cl=box.querySelector('#cpx-sl'); if(cl) cl.onclick=async()=>{ const t='Compras Clean Pools:\n'+compras().map(x=>'• '+x.s.nombre+': hay '+fmt(x.s.cantidad)+' '+x.s.unidad+' (mín. '+fmt(x.s.minimo)+')').join('\n'); try{ await navigator.clipboard.writeText(t); toast('📋 Lista copiada'); }catch(e){ prompt('Copiá la lista:',t); } };
+    const cc=box.querySelector('#cpx-sc'); if(cc) cc.onclick=()=>{ const nm='Compras: '+compras().map(x=>x.s.nombre).join(', '); window.cpxCloseSheet(); if(typeof cpxShopAdd==='function'){ if(!document.getElementById('pg-ruta')||!document.getElementById('pg-ruta').classList.contains('on')){ try{ showPage('ruta'); }catch(e){} } setTimeout(()=>{ cpxShopAdd(); const i=document.getElementById('cpx-sn'); if(i) i.value=nm.slice(0,60); },200); } };
+  };
+  async function edit(s){
+    const n=prompt('Nombre del insumo',s?s.nombre:''); if(n==null||!n.trim()) return;
+    const u=prompt('Unidad (kg, L, u…)',s?s.unidad:'kg'); if(u==null||!u.trim()) return;
+    const mn=prompt('Avisarme cuando quede esta cantidad o menos (0 = sin aviso)',String(s?s.minimo:0)); if(mn==null) return;
+    const minimo=Number(String(mn).replace(',','.')); if(!(minimo>=0)){ toast('⚠ Mínimo no válido'); return; }
+    let cant=s?s.cantidad:0; if(!s){ const c=prompt('Cantidad que hay ahora','0'); if(c==null) return; cant=Number(String(c).replace(',','.')); if(!(cant>=0)){ toast('⚠ Cantidad no válida'); return; } }
+    const p={nombre:n.trim().slice(0,80),unidad:u.trim().slice(0,12),minimo,cantidad:cant};
+    const r=s?await sb.from('stock').update(p).eq('id',s.id):await sb.from('stock').insert(p);
+    if(r.error){ toast('⚠ '+r.error.message); return; }
+    if(s&&confirm('¿Eliminar "'+p.nombre+'" de la lista?\n\nAceptar = eliminar · Cancelar = dejarlo')) await sb.from('stock').update({deleted:true}).eq('id',s.id);
+    await load(); draw();
+  }
+  try{ await load(); draw(); }catch(e){ box.innerHTML='<div style="padding:14px;opacity:.8">No se pudo cargar el stock (sin conexión).</div>'; }
+};
+const _menu=window.showUserMenu;
+if(typeof _menu==='function') window.showUserMenu=function(){
+  const r=_menu.apply(this,arguments);
+  try{ const sh=document.querySelector('.cpx-sh'); if(sh){ const last=sh.lastElementChild, d=document.createElement('div'); d.className='cpx-row'; d.innerHTML='<span id="cpx-stm">📦 Stock</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxStock()">Abrir</button>'; sh.insertBefore(d,last);
+    if(navigator.onLine&&typeof sb!=='undefined') load().then(()=>{ const n=rows.filter(low).length; const sp=document.getElementById('cpx-stm'); if(sp&&n) sp.innerHTML='📦 Stock · <b style="color:#e08a00">'+n+' para comprar</b>'; }).catch(()=>{}); } }catch(e){}
+  return r;
+};
+})();
+
+</script>
 </body>
 </html>
