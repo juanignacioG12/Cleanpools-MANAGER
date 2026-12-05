@@ -2388,6 +2388,7 @@ let _histLoaded=false, _histBusy=false, _histAt=0;
 async function syncHistoryAll(){
   const {data:trabajos,error}=await sb.from('trabajos').select('*,asignaciones(user_id),clientes(*)');
   if(error||!trabajos) throw (error||new Error('sin datos'));
+  await cpPx(trabajos,'t');
   const porFecha={}; trabajos.forEach(t=>{ (porFecha[t.fecha]=porFecha[t.fecha]||[]).push(t); });
   Object.keys(porFecha).forEach(k=>_mergeTrabajosIntoSchedule(k,porFecha[k]));
 }
@@ -2425,7 +2426,7 @@ function renderToday(){
         </a>
       </div>
       <div class="wi-r">
-        <div class="wi-price">$${((j.price??c.price)/1000).toFixed(0)}K</div>
+        <div class="wi-price cp-px">$${((j.price??c.price)/1000).toFixed(0)}K</div>
         <div class="wi-time">${j.time} ${j.status==='done'?'✓':j.status==='now'?'●':''}</div>
         <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">
           <div class="jcard-more" onclick="event.stopPropagation();openActions('${TODAY_KEY}',${j.idx},'${j.supabase_id||''}')">
@@ -2577,7 +2578,7 @@ function showClientHistory(clientId){
           ${(v.acidoLitros!=null||v.duracionMin!=null||v.dificultad)?'<div class="hist-notes">🧪 '+[v.acidoLitros!=null?v.acidoLitros+' L':'',v.duracionMin!=null?'⏱ '+fmtHs(v.duracionMin):'',v.dificultad?(DIF_ICON[v.dificultad]||'')+' '+(DIF_LABEL[v.dificultad]||v.dificultad):''].filter(Boolean).join(' · ')+'</div>':''}
           ${v.notes?'<div class="hist-notes">📝 '+v.notes+'</div>':''}
         </div>
-        <div style="font-size:11px;font-weight:800;color:var(--c6);flex-shrink:0">
+        <div class="cp-px" style="font-size:11px;font-weight:800;color:var(--c6);flex-shrink:0">
           ${v.status==='done'?'$'+((v.price??cl.price)/1000).toFixed(0)+'K':'–'}
         </div>
       </div>`;
@@ -2601,7 +2602,7 @@ function renderClients(list){
       <div style="text-align:right;flex-shrink:0;margin-right:4px">
         <div style="width:7px;height:7px;border-radius:50%;background:${c.status==='activo'?'var(--c6)':c.status==='inactivo'?'var(--text3)':'var(--amber)'};display:inline-block;margin-bottom:3px"></div>
         ${c.status==='inactivo'?'<div style="font-size:9px;font-weight:700;color:var(--text3);letter-spacing:.3px">INACTIVO</div>':''}
-        <div style="font-size:9px;color:var(--text3)">$${(c.price/1000).toFixed(0)}K</div>
+        <div class="cp-px" style="font-size:9px;color:var(--text3)">$${(c.price/1000).toFixed(0)}K</div>
       </div>
       <div class="cr-actions">
         <div class="cr-ico" onclick="editClient('${c.supabase_id||c.id}')" title="Editar">
@@ -3519,7 +3520,7 @@ function _renderRouteInner(){
       </div>
       <div class="pin-b${(isF||isL)?' on':''}" role="button" aria-label="${(isF||isL)?'Separar (ya no van juntos)':'Hacer junto con otro cliente (mismo horario)'}" onclick="event.stopPropagation();cpToggleJuntos(${i},'list')" title="${(isF||isL)?'Separar: ya no van juntos':'Hacer junto con otro cliente (mismo horario)'}">🤝</div>
       <div class="pin-b${isAnc?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="${isAnc?'Quitar ancla':'Anclar: que esta parada vaya primera'}">📌</div>
-      <div class="rp">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
+      <div class="rp cp-px">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
     </div>`;
   }).join('');
   const _lk=_lh.length+':'+cpStrHash(_lh);
@@ -3624,7 +3625,7 @@ function generarRecorrido(quiet){
         <div class="pin-b${(routeAnchors[routeDate]!=null&&String(routeAnchors[routeDate])===String(j.clientId))?' on':''}" onclick="event.stopPropagation();toggleRouteAnchor('${j.clientId}')" title="Anclar: que esta parada vaya primera">📌</div></div>
         <div class="rs-dist">
           <div>${distTxt}</div>
-          <div style="color:var(--green);margin-top:2px">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
+          <div class="cp-px" style="color:var(--green);margin-top:2px">$${((j.price??cl.price)/1000).toFixed(0)}K</div>
         </div>
       </div>`;
   }).join('<div class="rs-connector"></div>');
@@ -3863,7 +3864,7 @@ function renderAgendaListPaint(key){
         <div>
           <div class="jcard-time">${j.time||'--:--'} ${j.status==='done'?'✓':''}</div>
           <div class="jcard-name${cpPlusCls(c)}">${esc(c.n)}${cpPlusTag(c)}</div>
-          <div class="jcard-svc">${cpJobSvc(j,c)} · <span style="color:var(--green);font-weight:700">$${((j.price??c.price)/1000).toFixed(0)}K</span></div>
+          <div class="jcard-svc">${cpJobSvc(j,c)} · <span class="cp-px" style="color:var(--green);font-weight:700">$${((j.price??c.price)/1000).toFixed(0)}K</span></div>
           ${c.address?`<div class="jcard-addr">📍 ${c.address}</div>`:''}
           ${j.notes?`<div class="jcard-notes">📝 ${j.notes}</div>`:''}
           ${j.assignLabel?`<div style="font-size:10px;color:var(--c6);margin-top:3px;font-weight:700">${j.assignLabel}</div>`:''}
@@ -5819,9 +5820,10 @@ async function saveCliente(){
     if(c.supabase_id && _editingClientSnapshot && navigator.onLine){
       const snapshotAlEditar = _editingClientSnapshot;
       const supabaseIdAlEditar = c.supabase_id;
-      sb.from('clientes').select('nombre,zona,servicio,precio,telefono,direccion,notas').eq('id',supabaseIdAlEditar).single()
-        .then(({data:remote})=>{
+      sb.from('clientes').select('id,nombre,zona,servicio,precio,telefono,direccion,notas').eq('id',supabaseIdAlEditar).single()
+        .then(async({data:remote})=>{
           if(!remote) return;
+          await cpPx(remote,'c');
           const remoteSnapshot = JSON.stringify({n:remote.nombre,zone:remote.zona,service:remote.servicio,price:remote.precio,phone:remote.telefono,address:remote.direccion,notes:remote.notas});
           if(remoteSnapshot !== snapshotAlEditar){
             toast('⚠ Este cliente también fue modificado por otro dispositivo — revisalo por las dudas');
@@ -6800,6 +6802,7 @@ async function syncFromSupabase(){
     // distinto de una sesión a otra — rompiendo tareas ya creadas y
     // botones "Editar" que quedaron con el id viejo horneado en la tarjeta.
     const {data:cls}=await sb.from('clientes').select('*').eq('deleted',false).order('id');
+    await cpPx(cls,'c');
     if(cls){
       const validSupabaseIds = new Set(cls.map(sc=>sc.id));
       cls.forEach(sc=>{
@@ -6872,10 +6875,36 @@ async function syncFromSupabase(){
 // como posición (clients[id]), apuntaba a una posición YA OCUPADA por
 // otro cliente distinto — esa es la causa real de "cargo un cliente y me
 // aparece otro": no era un error de pantalla, era esto.
+// ── Precios solo para admin: viven en tablas aparte (precios_clientes / precios_trabajos).
+// Un trigger de la base desvía lo que la app escribe en "precio"; acá se vuelven a juntar al leer.
+// El empleado no tiene acceso a esas tablas, así que nunca recibe un precio.
+let _pxCache=null,_pxAt=0,_pxBusy=null;
+async function cpPxMaps(force){
+  if(!isAdminUser()||typeof sb==='undefined'||!sb) return null;
+  if(!force&&_pxCache&&Date.now()-_pxAt<5000) return _pxCache;
+  if(_pxBusy&&!force) return _pxBusy;
+  _pxBusy=(async()=>{ try{
+    const [a,b]=await Promise.all([sb.from('precios_clientes').select('cliente_id,precio'),sb.from('precios_trabajos').select('trabajo_id,precio')]);
+    if(a.error||b.error) return null;      // tablas todavía no creadas: se usa lo que venga en la fila
+    const c=new Map((a.data||[]).map(r=>[r.cliente_id,r.precio])), t=new Map((b.data||[]).map(r=>[r.trabajo_id,r.precio]));
+    _pxCache={c,t}; _pxAt=Date.now(); return _pxCache;
+  }catch(e){ return null; } finally{ _pxBusy=null; } })();
+  return _pxBusy;
+}
+async function cpPx(rows,kind){
+  if(!rows||!isAdminUser()) return rows;
+  const m=await cpPxMaps(); if(!m) return rows;
+  const list=Array.isArray(rows)?rows:[rows];
+  list.forEach(r=>{ if(!r) return;
+    if(kind==='t'){ if(r.precio==null&&m.t.has(r.id)) r.precio=m.t.get(r.id); if(r.clientes&&r.clientes.precio==null&&m.c.has(r.clientes.id)) r.clientes.precio=m.c.get(r.clientes.id); }
+    else if(r.precio==null&&m.c.has(r.id)) r.precio=m.c.get(r.id);
+  });
+  return rows;
+}
 function mapSbCliente(sc, existingId){
   const id = existingId ?? nextClientId++;
   return {supabase_id:sc.id,n:sc.nombre,zone:sc.zona||'Capital',service:sc.servicio||'Mant. semanal',
-    price:sc.precio||0,lat:sc.lat,lng:sc.lng,address:sc.direccion||sc.zona||'',phone:sc.telefono||'',
+    price:(sc.precio!=null?sc.precio:((existingId!=null&&(clients.find(c=>c.id===existingId)||{}).price)||0)),lat:sc.lat,lng:sc.lng,address:sc.direccion||sc.zona||'',phone:sc.telefono||'',
     notes:sc.notas||'',googleMapsUrl:sc.google_maps_url||'',status:sc.status||'activo',deleted:sc.deleted||false,
     servicios:sc.servicios||[],pileta:sc.pileta||null,
     ...(sc.plan?{plan:sc.plan}:{}),
@@ -6895,6 +6924,7 @@ async function syncTrabajosForRange(startKey, endKey){
   const {data:trabajos, error} = await sb.from('trabajos').select('*,asignaciones(user_id),clientes(*)').gte('fecha',startKey).lte('fecha',endKey);
   if(error){ console.warn('[syncTrabajosForRange] error:', error); return; }
   if(!trabajos) return;
+  await cpPx(trabajos,'t');
   const porFecha = {};
   trabajos.forEach(t=>{ (porFecha[t.fecha] = porFecha[t.fecha]||[]).push(t); });
   let cur = new Date(startKey+'T00:00:00');
@@ -6990,6 +7020,7 @@ async function syncTrabajosForDate(dateKey){
     if(dateKey===TODAY_KEY && currentUser?.rol==='empleado') toast('⚠ Error trayendo trabajos: '+errTrabajos.message);
     return;
   }
+  await cpPx(trabajos,'t');
   if(!trabajos)return;
   if(!schedule[dateKey]) schedule[dateKey]=[];
 
@@ -7105,6 +7136,7 @@ function subscribeRealtime(){
       } else {
         clients.push(mapSbCliente(nr));
       }
+      if(isAdminUser()) cpPxMaps(true).then(m=>{ if(!m||!m.c.has(nr.id)) return; const e=clients.find(c=>c.supabase_id===nr.id); if(e&&e.price!==m.c.get(nr.id)){ e.price=m.c.get(nr.id); try{ renderToday(); filterClients(); }catch(_){} } }).catch(()=>{});
     }
     filterClients(); refreshClientDatalist(); if(mapInit)renderMarkers(clients.filter(c=>!c.deleted));
   }).subscribe());
@@ -10609,6 +10641,22 @@ window.showUserMenu=function(){
     const d=document.createElement('div'); d.className='cpx-row'; d.innerHTML='<span>'+t+'</span><button class="cpx-btn g">Abrir</button>'; d.querySelector('button').onclick=()=>{ window.cpxCloseSheet(); window[f](); }; sh.insertBefore(d,last);
   });
 };
+})();
+
+</script>
+<script id="mejoras5">
+/* ═══ Empleado: no ve precios ni importes (la base tampoco se los entrega) ═══ */
+(function(){
+'use strict';
+const st=document.createElement('style'); st.id='cpx-emp-css';
+st.textContent='body.cp-emp .cp-px{display:none!important}'
+ +'body.cp-emp :is(#m-hoy,#m-week-income,#m-month-income,#r-fact,#r-neto,#rc-total,#hs-ingresos){font-size:0!important}'
+ +'body.cp-emp :is(#m-hoy,#m-week-income,#m-month-income,#r-fact,#r-neto,#rc-total,#hs-ingresos)::after{content:"—";font-size:15px}';
+document.head.appendChild(st);
+function mark(){ try{ document.body.classList.toggle('cp-emp',!!(window.currentUser||(typeof currentUser!=='undefined'&&currentUser))&&(typeof currentUser!=='undefined'&&currentUser.rol==='empleado')); }catch(e){} }
+const ee=window.enterApp;
+if(typeof ee==='function') window.enterApp=function(){ const r=ee.apply(this,arguments); mark(); return r; };
+setInterval(mark,2000); mark();
 })();
 
 </script>
