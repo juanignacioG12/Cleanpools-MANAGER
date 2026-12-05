@@ -10797,5 +10797,45 @@ if(typeof _menu==='function') window.showUserMenu=function(){
 })();
 
 </script>
+<script id="mejoras8">
+/* ═══ Mapa del recorrido: paradas numeradas + línea en orden ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let map=null;
+window.cpxRouteMap=function(){
+  const jobs=(typeof _recorridoJobs!=='undefined'&&_recorridoJobs)||[];
+  if(!jobs.length){ toast('Primero generá el recorrido'); return; }
+  if(typeof L==='undefined'){ toast('⚠ El mapa necesita conexión a internet'); return; }
+  const etas=routeEtas(jobs);
+  const sh=window.__cpxSheet('<h3>🗺 Mapa del recorrido</h3><div id="cpx-rm" style="height:min(62vh,520px);border-radius:12px;overflow:hidden;background:#0002"></div><div id="cpx-rm-n" style="font-size:11px;opacity:.75;margin-top:6px"></div>');
+  const el=sh.querySelector('#cpx-rm');
+  try{ if(map){ map.remove(); map=null; } }catch(_){}
+  map=L.map(el,{zoomControl:true});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+  const pts=[], sin=[];
+  const b=(typeof baseLocation!=='undefined'&&baseLocation)?[baseLocation.lat||baseLocation[0],baseLocation.lng||baseLocation[1]]:null;
+  if(b&&validCoord(b[0],b[1])){ pts.push(b); L.marker(b,{icon:L.divIcon({className:'',html:'<div style="background:#0b8;color:#fff;border-radius:50%;width:26px;height:26px;line-height:26px;text-align:center;font-weight:800;border:2px solid #fff">🏠</div>',iconSize:[26,26],iconAnchor:[13,13]})}).addTo(map).bindPopup('Salida'); }
+  jobs.forEach((j,i)=>{ const c=j.client;
+    if(!validCoord(c.lat,c.lng)){ sin.push(c.n); return; }
+    const p=[c.lat,c.lng]; pts.push(p);
+    const done=j.status==='done';
+    L.marker(p,{icon:L.divIcon({className:'',html:'<div style="background:'+(done?'#6b7':'#2a7de1')+';color:#fff;border-radius:50%;width:28px;height:28px;line-height:24px;text-align:center;font-weight:800;border:2px solid #fff;font-size:12px">'+(i+1)+'</div>',iconSize:[28,28],iconAnchor:[14,14]})})
+      .addTo(map).bindPopup('<b>'+E(c.n)+'</b><br>Llega '+_hm(Math.round(etas[i]/5)*5)+(c.address?'<br>'+E(c.address):''));
+  });
+  if(pts.length>1) L.polyline(pts,{color:'#2a7de1',weight:4,opacity:.75}).addTo(map);
+  if(pts.length) map.fitBounds(L.latLngBounds(pts),{padding:[28,28],maxZoom:16}); else map.setView([-31.65,-68.55],11);
+  setTimeout(()=>{ try{ map.invalidateSize(); if(pts.length) map.fitBounds(L.latLngBounds(pts),{padding:[28,28],maxZoom:16}); }catch(_){} },250);
+  sh.querySelector('#cpx-rm-n').textContent=(pts.length?'Línea recta entre paradas (no es el camino real). ':'')+(sin.length?'Sin ubicación: '+sin.join(', '):'');
+};
+function addBtn(){
+  const bar=document.querySelector('#recorrido-panel .eta-bar'); if(!bar||document.getElementById('cpx-map-btn')) return;
+  const b=document.createElement('div'); b.className='eta-btn alt'; b.id='cpx-map-btn'; b.textContent='🗺 Mapa'; b.onclick=()=>cpxRouteMap(); bar.appendChild(b);
+}
+const _rr=window.renderRoute;
+if(typeof _rr==='function') window.renderRoute=function(){ const r=_rr.apply(this,arguments); try{ addBtn(); }catch(e){} return r; };
+})();
+
+</script>
 </body>
 </html>
