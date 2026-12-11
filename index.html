@@ -3893,7 +3893,8 @@ function renderAgendaListPaint(key){
 let asCtx=null; // {dateKey, idx}
 function openActions(dateKey,idx,sid){
   idx=cpIdx(dateKey,idx,sid);
-  asCtx={dateKey,idx};
+  // idx se vuelve a ubicar por id de Supabase cada vez que se lee: si el sync de fondo reordena el día con la hoja abierta, no se toca otra tarea
+  asCtx={dateKey,_i:idx,sid:((schedule[dateKey]||[])[idx]||{}).supabase_id||null,get idx(){ return cpIdx(this.dateKey,this._i,this.sid); },set idx(v){ this._i=v; }};
   const e=schedule[dateKey][idx];
   const c=getClientById(e.clientId);
   document.getElementById('as-title').textContent=c.n;
@@ -4153,7 +4154,8 @@ async function asRemoveFromDay(){
       console.warn('[SB] error al eliminar trabajo:',err);
       toast('⚠ Se quitó acá, pero no se pudo borrar en la nube: '+(err?.message||err));
     } finally {
-      _borrandoAhora.delete(supabaseId);
+      // se mantiene unos segundos: una sincronización que salió ANTES del borrado puede llegar después y revivirla
+      setTimeout(()=>_borrandoAhora.delete(supabaseId),30000);
     }
   }
 }
@@ -4204,7 +4206,7 @@ async function asRemoveRecurrenceFuture(){
       console.warn('[SB] error al eliminar recurrencia futura:',err);
       toast('⚠ Se quitó acá, pero no se pudo borrar en la nube: '+(err?.message||err));
     } finally {
-      supabaseIdsABorrar.forEach(id=>_borrandoAhora.delete(id));
+      setTimeout(()=>supabaseIdsABorrar.forEach(id=>_borrandoAhora.delete(id)),30000);
     }
   }
 }
@@ -7068,6 +7070,7 @@ async function syncTrabajosForDate(dateKey){
   const nuevas=[];
 
   trabajos.forEach(t=>{
+    if(_borrandoAhora.has(t.id)) return;   // se está borrando o moviendo: una respuesta atrasada no la revive
     const cl=t.clientes;
     if(!cl||cl.deleted){ _diagSinCliente++; return; }
     let lc = clients.find(c=>c.supabase_id===cl.id);
@@ -11183,6 +11186,82 @@ window.cpSetStatus=function(e,dateKey,status){
   const prev=e&&e.status, r=_ss.apply(this,arguments);
   try{ if(e&&prev!==status){ if(status==='done') setTimeout(()=>alCompletar(e,dateKey).catch(err=>console.warn('[químicos]',err)),150); else if(prev==='done') devolver(e,dateKey).catch(()=>{}); } }catch(_){}
   return r;
+};
+})();
+
+</script>
+<script id="mejoras13">
+/* ═══ Reprogramar sin duplicar: una tarea movida de fecha no puede "resucitar" en la fecha vieja ═══ */
+(function(){
+'use strict';
+const K='cpx_moved_v1', MAXH=24*36e5;
+let moved={}; try{ moved=JSON.parse(localStorage.getItem(K)||'{}')||{}; }catch(e){ moved={}; }
+const save=()=>{ try{ localStorage.setItem(K,JSON.stringify(moved)); }catch(e){} };
+const clone=o=>JSON.parse(JSON.stringify(o));
+// 1) registrar cada reprogramación apenas se hace
+const _sr=window.saveResched;
+if(typeof _sr==='function') window.saveResched=function(){
+  let id=null,from=null;
+  try{ if(asCtx){ const e=(schedule[asCtx.dateKey]||[])[asCtx.idx]; if(e&&e.supabase_id){ id=e.supabase_id; from=asCtx.dateKey; } } }catch(_){}
+  const nd=(document.getElementById('rs-date')||{}).value, nt=(document.getElementById('rs-time')||{}).value||'';
+  const r=_sr.apply(this,arguments);
+  try{ if(id&&nd){ const e=(schedule[nd]||[]).find(x=>x.supabase_id===id); if(e){ moved[id]={date:nd,time:nt,from,ts:Date.now(),e:clone(e)}; save(); } } }catch(_){}
+  return r;
+};
+// 2) después de cada reconstrucción de un día: sacar copias viejas / devolver la movida si la respuesta atrasada la borró
+function fix(dateKey){
+  try{
+    const arr=schedule[dateKey]||(schedule[dateKey]=[]); let changed=false;
+    Object.keys(moved).forEach(id=>{
+      const m=moved[id]; if(Date.now()-m.ts>MAXH){ delete moved[id]; changed=true; return; }
+      const here=arr.findIndex(x=>x.supabase_id===id);
+      if(dateKey===m.date){ if(here<0){ arr.push(Object.assign({},m.e,{time:m.time})); } else if(arr[here].time!==m.time&&Date.now()-m.ts<120000){ arr[here].time=m.time; } }
+      else if(here>=0){ arr.splice(here,1); }                    // copia vieja en la fecha anterior
+    });
+    // lo que la nube ubica en este día no puede estar también en otro
+    const ids=new Set(arr.filter(x=>x.supabase_id).map(x=>x.supabase_id));
+    if(ids.size) Object.keys(schedule).forEach(k=>{ if(k===dateKey) return; const before=schedule[k].length;
+      schedule[k]=schedule[k].filter(x=>!(x.supabase_id&&ids.has(x.supabase_id)&&!(moved[x.supabase_id]&&moved[x.supabase_id].date===k)));
+      if(schedule[k].length!==before) changed=true; });
+    if(changed) save();
+  }catch(e){ console.warn('[reprogramar]',e); }
+}
+// 3) dar por confirmada la mudanza cuando la nube ya tiene la fecha nueva
+let _cf=0;
+async function confirmar(){
+  const ids=Object.keys(moved); if(!ids.length||!navigator.onLine||Date.now()-_cf<8000||typeof sb==='undefined') return; _cf=Date.now();
+  try{ const {data}=await sb.from('trabajos').select('id,fecha').in('id',ids); (data||[]).forEach(r=>{ if(moved[r.id]&&r.fecha===moved[r.id].date) delete moved[r.id]; });
+    ids.forEach(id=>{ if(moved[id]&&data&&!data.some(r=>r.id===id)) delete moved[id]; });   // ya no existe (se borró)
+    save(); }catch(e){}
+}
+const _sync=window.syncTrabajosForDate;
+if(typeof _sync==='function') window.syncTrabajosForDate=async function(k){ const r=await _sync.apply(this,arguments); fix(k); confirmar(); return r; };
+const _mg=window._mergeTrabajosIntoSchedule;
+if(typeof _mg==='function') window._mergeTrabajosIntoSchedule=function(k){ const r=_mg.apply(this,arguments); fix(k); return r; };
+window.addEventListener('online',()=>{ _cf=0; confirmar(); });
+setInterval(confirmar,20000);
+// 4) limpieza única de duplicados que ya hayan quedado (mismo id en dos días): se queda la copia del día que la nube dice
+let _dd=0;
+window.cpxDedupe=async function(){
+  const seen={}; Object.keys(schedule).forEach(k=>(schedule[k]||[]).forEach(x=>{ if(x.supabase_id) (seen[x.supabase_id]=seen[x.supabase_id]||[]).push(k); }));
+  const dup=Object.keys(seen).filter(id=>seen[id].length>1); if(!dup.length||!navigator.onLine) return 0;
+  const {data}=await sb.from('trabajos').select('id,fecha').in('id',dup); let n=0;
+  (data||[]).forEach(r=>{ (seen[r.id]||[]).forEach(k=>{ if(k!==r.fecha){ schedule[k]=schedule[k].filter(x=>x.supabase_id!==r.id); n++; } }); });
+  if(n){ try{ dbSave(); renderCalendar(); renderToday(); renderRoute(); }catch(_){} }
+  return n;
+};
+setTimeout(()=>{ cpxDedupe().then(n=>{ if(n) toast('🧹 Se limpiaron '+n+' tarea'+(n>1?'s duplicadas':' duplicada')); }).catch(()=>{}); },6000);
+
+// 5) si se borra una tarea reprogramada, que el registro no la resucite
+const _rm=window.asRemoveFromDay;
+if(typeof _rm==='function') window.asRemoveFromDay=function(){
+  try{ if(asCtx){ const e=(schedule[asCtx.dateKey]||[])[asCtx.idx]; if(e&&e.supabase_id&&moved[e.supabase_id]){ delete moved[e.supabase_id]; save(); } } }catch(_){}
+  return _rm.apply(this,arguments);
+};
+const _rf=window.asRemoveRecurrenceFuture;
+if(typeof _rf==='function') window.asRemoveRecurrenceFuture=function(){
+  try{ if(asCtx){ const e=(schedule[asCtx.dateKey]||[])[asCtx.idx]; if(e&&e.recurrenceId){ Object.keys(schedule).forEach(k=>(schedule[k]||[]).forEach(x=>{ if(x.recurrenceId===e.recurrenceId&&x.supabase_id&&moved[x.supabase_id]) delete moved[x.supabase_id]; })); save(); } } }catch(_){}
+  return _rf.apply(this,arguments);
 };
 })();
 
