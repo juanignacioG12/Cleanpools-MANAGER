@@ -2872,27 +2872,35 @@ function saveManualOrders(){
 }
 // Clave estable de un trabajo dentro del día (cliente + hora + n° de repetición)
 function jobKeys(jobs){
+  // clave estable: cliente + id de la tarea (NO la hora: si la hora cambiaba, el orden manual se perdía y la parada "saltaba")
   const seen={};
   return jobs.map(j=>{
+    if(j.supabase_id) return j.clientId+'@'+j.supabase_id;
     const base=j.clientId+'@'+(j.time||'');
     seen[base]=(seen[base]||0)+1;
     return base+'#'+seen[base];
   });
 }
-// Mide el orden actual → clave por trabajo
+// claves antiguas (cliente@hora#n) para leer órdenes guardados antes de este cambio
+function jobKeysLegacy(jobs){
+  const seen={};
+  return jobs.map(j=>{ const base=j.clientId+'@'+(j.time||''); seen[base]=(seen[base]||0)+1; return base+'#'+seen[base]; });
+}
 function applyManualOrder(jobs){
   const order=manualOrders[routeDate]||[];
-  const keys=jobKeys(jobs);
-  const pos=k=>{ const i=order.indexOf(k); return i<0?1e6:i; };
-  return jobs.map((j,i)=>({j,k:keys[i],i}))
-    .sort((a,b)=>(pos(a.k)-pos(b.k)) || (a.i-b.i)).map(x=>x.j);
+  const keys=jobKeys(jobs), leg=jobKeysLegacy(jobs);
+  const pos=(k,l)=>{ let i=order.indexOf(k); if(i<0) i=order.indexOf(l); return i<0?1e6:i; };
+  return jobs.map((j,i)=>({j,k:keys[i],l:leg[i],i}))
+    .sort((a,b)=>(pos(a.k,a.l)-pos(b.k,b.l)) || (a.i-b.i)).map(x=>x.j);
 }
 // Se llama al soltar una tarjeta: orderedJobs = trabajos visibles en el nuevo orden
 function commitManualOrder(orderedJobs){
   const all=jobsFor(routeDate);
   const allKeys=jobKeys(all);
-  const keyOf=new Map(all.map((j,i)=>[j.idx,allKeys[i]]));
-  const visible=orderedJobs.map(j=>keyOf.get(j.idx)).filter(Boolean);
+  const keyOfIdx=new Map(all.map((j,i)=>[j.idx,allKeys[i]]));
+  const keyOfSid=new Map(all.filter(j=>j.supabase_id).map((j,i)=>[j.supabase_id,j.clientId+'@'+j.supabase_id]));
+  const keyOf=j=>(j.supabase_id&&keyOfSid.get(j.supabase_id))||keyOfIdx.get(j.idx);
+  const visible=orderedJobs.map(keyOf).filter(Boolean);
   const rest=allKeys.filter(k=>!visible.includes(k));
   manualOrders[routeDate]=[...visible,...rest];
   saveManualOrders();
