@@ -11701,7 +11701,7 @@ const ORI={mant:'Mantenimiento',limpieza:'Limpieza',limpieza_mant:'Limpieza + ma
 function build(from,to,names,stock){
   const desde=(()=>{ try{ return localStorage.getItem('cpx_cob_desde')||TODAY_KEY; }catch(e){ return TODAY_KEY; } })();
   let infMap=new Map(); try{ infRows(from,to).forEach(r=>infMap.set(r.e,r)); }catch(e){}
-  const base=[], lim=[], oth=[];
+  const base=[], lim=[], oth=[], full=[];
   const tipos={mant:base,limpieza:lim};
   Object.keys(schedule).filter(k=>k>=from&&k<=to).sort().forEach(k=>{
     (schedule[k]||[]).forEach(e=>{
@@ -11713,6 +11713,10 @@ function build(from,to,names,stock){
       const emp=(e.asignaciones||[]).map(a=>names[a.user_id]||'').filter(Boolean).join(', ')||(e.assignLabel||'').replace(/^[^\wÁÉÍÓÚáéíóúñÑ]+/,'');
       const quim=(ci.quimicos||[]).map(x=>x.n+' '+x.q+' '+x.u).join(', ');
       const cob=done?((ci.cobrado||k<desde)?'Sí':'No'):'';
+      { const pi=c.pileta||{}, m2=(+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):'';
+        const hs=e.duracionMin!=null?e.duracionMin/60:(tipo==='mant'?0.5:'');
+        const nom={mant:'Mantenimiento',limpieza:'Limpieza',bomba:'Arreglo de bomba',filtro:'Cambio de carga filtrante',otro:'Trabajo puntual'}[tipo]||'Trabajo';
+        full.push([c.n,pi.material||'',pi.pintada?'Sí':(pi.material?'No':''),m2!==''?{v:m2,t:'n'}:'',nom,{v:serial(k),t:'d'},dowOf(k),e.time||'',c.zone||'',done?'Completado':(e.status==='now'?'En curso':'Pendiente'),(c.plan&&c.plan.plus)?'Sí':'',(c.plan&&c.plan.mantFijo&&c.plan.mantFijo.vecino)?'Sí':'',emp,{v:valor,t:'$'},cob,ci.cobradoFecha?{v:serial(ci.cobradoFecha),t:'d'}:'',e.acidoLitros!=null?{v:e.acidoLitros,t:'n'}:'',hs!==''?{v:hs,t:'n'}:'',e.dificultad?(DIF[e.dificultad]||e.dificultad):'',r?{v:r.mo,t:'$'}:'',r?{v:r.gastos,t:'$'}:'',r?{v:r.acidoCosto,t:'$'}:'',ci.trabajoExtra?{v:ci.trabajoExtra,t:'$'}:'',ci.ventaProductos?{v:ci.ventaProductos,t:'$'}:'',r?{v:r.margen,t:'$'}:'',r&&r.cobro>0?{v:r.pct,t:'n'}:'',quim,e.notes||'']); }
       const common=[{v:serial(k),t:'d'},dowOf(k),e.time||'',c.n,c.zone||'',c.address||'',done?'Completado':(e.status==='now'?'En curso':'Pendiente'),(c.plan&&c.plan.plus)?'Sí':'',(c.plan&&c.plan.mantFijo&&c.plan.mantFijo.vecino)?'Sí':'',emp];
       if(tipo==='mant'){
         base.push([...common,{v:valor,t:'$'},cob,ci.cobradoFecha?{v:serial(ci.cobradoFecha),t:'d'}:'',r?{v:r.mo,t:'$'}:'',r?{v:r.gastos,t:'$'}:'',quim,e.notes||'']);
@@ -11727,6 +11731,7 @@ function build(from,to,names,stock){
   const sMant={name:'Mantenimientos',cols:[...C,'Valor total','Cobrado','Fecha de cobro','Mano de obra','Gastos','Químicos usados','Notas'],rows:base,widths:[12,11,7,26,16,30,12,6,7,18,12,9,13,13,11,28,30]};
   const sLimp={name:'Limpiezas',cols:[...C,'Valor total','Cobrado','Fecha de cobro','Ácido (L)','Tiempo (h)','Dificultad','Trabajo extra','Venta artículos','Mano de obra','Gastos','Costo ácido','Margen','Químicos usados','Notas'],rows:lim,widths:[12,11,7,26,16,30,12,6,7,18,12,9,13,10,10,11,12,13,13,11,11,12,12,28,30]};
   const sOtro={name:'Otros trabajos',cols:[...C,'Valor total','Cobrado','Fecha de cobro','Tipo','Mano de obra','Gastos','Notas'],rows:oth,widths:[12,11,7,26,16,30,12,6,7,18,12,9,13,24,12,11,30]};
+  const sFull={name:'Informe completo',cols:['Cliente','Material pileta','Pintada','m²','Trabajo','Fecha','Día','Hora','Zona','Estado','Plus','Vecino','Empleado','Valor total','Cobrado','Fecha de cobro','Ácido (L)','Horas','Dificultad','Mano de obra','Gastos','Costo ácido','Trabajo extra','Venta artículos','Margen','Margen %','Químicos usados','Notas'],rows:full,widths:[26,14,8,7,24,12,11,7,16,12,6,7,18,13,9,13,10,8,11,13,11,11,12,13,12,9,28,30]};
   // clientes
   const cl=(clients||[]).filter(c=>!c.deleted).slice().sort((a,b)=>String(a.n).localeCompare(String(b.n),'es')).map(c=>{
     const p=c.plan||{}, pi=c.pileta||{}; let ori=''; try{ ori=cpOrigenOf(c); }catch(_){ ori=p.origen||''; }
@@ -11746,14 +11751,14 @@ function build(from,to,names,stock){
   bl('OTROS TRABAJOS'); add('Trabajos',oth.length); add('Valor total',{v:sum(oth,10),t:'$'}); add('','');
   bl('CLIENTES'); add('Activos en la app',cl.length); add('Con mantenimiento',cuenta(cl,r=>/antenim/.test(r[1]))); add('Con limpieza',cuenta(cl,r=>/impieza/.test(r[1]))); add('Plus',cuenta(cl,r=>r[10]==='Sí')); add('Vecinos',cuenta(cl,r=>r[11]==='Sí'));
   const sRes={name:'Resumen',cols:['Dato','Valor',''],rows:rs,widths:[26,30,4],noFilter:true};
-  return [sRes,sMant,sLimp,sOtro,sCli,sSt];
+  return [sRes,sFull,sMant,sLimp,sOtro,sCli,sSt];
 }
 const dmy=k=>k.slice(8,10)+'/'+k.slice(5,7)+'/'+k.slice(0,4);
 window.cpxExcel=function(){
   if(!admin()){ toast('⚠ Solo el administrador puede exportar'); return; }
   const y=new Date().getFullYear(), d90=new Date(); d90.setDate(d90.getDate()+90);
   const dk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  const sh=window.__cpxSheet('<h3>📊 Exportar a Excel</h3><div style="font-size:12px;opacity:.75;margin-bottom:8px">Un solo archivo con hojas separadas: <b>Mantenimientos</b>, <b>Limpiezas</b>, <b>Otros trabajos</b>, <b>Clientes</b>, <b>Stock</b> y un <b>Resumen</b>.</div>'
+  const sh=window.__cpxSheet('<h3>📊 Exportar a Excel</h3><div style="font-size:12px;opacity:.75;margin-bottom:8px">Un solo archivo: <b>Informe completo</b> (todo junto, una fila por trabajo con cliente, material, tipo, cobrado, ácido, horas y más) y además hojas separadas: <b>Mantenimientos</b>, <b>Limpiezas</b>, <b>Otros trabajos</b>, <b>Clientes</b>, <b>Stock</b> y un <b>Resumen</b>.</div>'
     +'<div class="cpx-row"><span>Desde</span><input type="date" class="cpx-in" id="xl-d" style="width:auto" value="'+y+'-01-01"></div><div class="cpx-row"><span>Hasta</span><input type="date" class="cpx-in" id="xl-h" style="width:auto" value="'+dk(d90)+'"></div>'
     +'<div style="font-size:11.5px;opacity:.65;margin:4px 2px 10px">Incluye valores y cobros: guardalo en un lugar seguro.</div><button class="cpx-btn" id="xl-go" style="width:100%">⬇ Descargar Excel</button><div id="xl-st" style="font-size:12px;opacity:.8;margin-top:8px;text-align:center"></div>');
   sh.querySelector('#xl-go').onclick=async()=>{
