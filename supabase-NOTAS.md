@@ -17,3 +17,6 @@
 
 ## Optimización de permisos (2026-12-04)
 - Las políticas de todas las tablas ahora usan `(select cp_is_admin())` / `(select auth.uid())`: se evalúan una vez por consulta, no por fila. Mismo resultado de permisos (verificado con admin, empleado y anónimo).
+
+## Días reservados (2026-12-12)
+Tabla `dias_reservados(fecha date pk, nota, created_by, created_at)`. RLS: select para cualquier usuario activo; insert/update/delete para roles distintos de `empleado`. La app la lee cada 45 s y guarda copia local (`cpx_dres_v1`). Para revertir: `drop table public.dias_reservados;`
