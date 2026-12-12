@@ -3276,6 +3276,41 @@ function sortRoute(mode){
 }
 
 // Sort jobs array according to selected mode using real GPS coordinates
+// ── Ruta óptima que termina cerca de la base ──
+// Costo = manejo base→primera + entre paradas + CP_END_W × (última→base). Exacto (Held-Karp) hasta 12 paradas;
+// con más, vecino más cercano + mejoras 2-opt/or-opt. 'first' = parada anclada (va primera).
+const CP_END_W=1.6;   // >1: el tramo de regreso pesa más, así el día termina cerca de la base
+function cpTspEnd(jobs,basePt,first){
+  const n=jobs.length; if(n<=1) return jobs.slice();
+  const P=jobs.map(j=>[j.client.lat,j.client.lng]);
+  const tm=(a,b)=>window.cpTravelMin?cpTravelMin(a,b):Math.max(2,Math.round(haversineKm(a,b)*1.35/32*60));
+  const D=[...Array(n)].map((_,i)=>P.map((q,k)=>i===k?0:tm(P[i],q)));
+  const B0=P.map(q=>tm(basePt,q)), B1=P.map(q=>CP_END_W*tm(q,basePt));
+  const f=first?jobs.indexOf(first):-1;
+  const cost=path=>{ let c=B0[path[0]]; for(let i=1;i<path.length;i++) c+=D[path[i-1]][path[i]]; return c+B1[path[path.length-1]]; };
+  let best;
+  if(n<=12){
+    const N=1<<n, INF=1e12, dp=new Float64Array(N*n).fill(INF), par=new Int16Array(N*n).fill(-1);
+    for(let i=0;i<n;i++) if(f<0||i===f) dp[(1<<i)*n+i]=B0[i];
+    for(let m=1;m<N;m++) for(let l=0;l<n;l++){
+      const v=dp[m*n+l]; if(v>=INF) continue;
+      for(let k=0;k<n;k++){ if(m&(1<<k)) continue; const m2=m|(1<<k), c=v+D[l][k]; if(c<dp[m2*n+k]){ dp[m2*n+k]=c; par[m2*n+k]=l; } }
+    }
+    let bl=-1,bc=1e12; for(let l=0;l<n;l++){ const c=dp[(N-1)*n+l]+B1[l]; if(c<bc){ bc=c; bl=l; } }
+    best=[]; let m=N-1,l=bl; while(l>=0){ best.push(l); const pl=par[m*n+l]; m&=~(1<<l); l=pl; } best.reverse();
+  }else{
+    const left=new Set([...Array(n).keys()]); best=[]; let cur=-1;
+    const pick=()=>{ let b=-1,bd=1e12; left.forEach(i=>{ const d=cur<0?B0[i]:D[cur][i]; if(d<bd){ bd=d; b=i; } }); return b; };
+    if(f>=0){ best.push(f); left.delete(f); cur=f; }
+    while(left.size){ const b=pick(); best.push(b); left.delete(b); cur=b; }
+    let imp=true,g=0;
+    while(imp&&g++<40){ imp=false;
+      for(let i=(f>=0?1:0);i<n-1;i++) for(let j=i+1;j<n;j++){ const t=best.slice(0,i).concat(best.slice(i,j+1).reverse(),best.slice(j+1)); if(cost(t)<cost(best)-1e-9){ best=t; imp=true; } }
+      for(let i=(f>=0?1:0);i<n;i++) for(let j=(f>=0?1:0);j<n;j++){ if(i===j) continue; const t=best.slice(); const [x]=t.splice(i,1); t.splice(j,0,x); if(cost(t)<cost(best)-1e-9){ best=t; imp=true; } }
+    }
+  }
+  return best.map(i=>jobs[i]);
+}
 function sortJobsByMode(jobs, mode){ return cpPairAdjust(_sortJobsByMode0(jobs,mode)); }
 function _sortJobsByMode0(jobs, mode){
   if(!jobs.length) return jobs;
@@ -3292,11 +3327,6 @@ function _sortJobsByMode0(jobs, mode){
     const out=cpFarRoute(st,{lat:base.lat||base[0],lng:base.lng||base[1]},{mode,first:anc?st.find(s=>s.j===anc):null}).map(s=>({...s.j}));
     return out.concat(ng.map(j=>({...j})));
   }
-  if(mode==='tsp' && anc && window.cpOrderRoute){
-    const rest=jobs.filter(j=>j!==anc&&validCoord(j.client.lat,j.client.lng)), ng=jobs.filter(j=>!validCoord(j.client.lat,j.client.lng));
-    const out=cpOrderRoute(rest.map(j=>({c:{lat:j.client.lat,lng:j.client.lng},j})),{lat:anc.client.lat,lng:anc.client.lng}).map(s=>s.j);
-    return [anc,...out,...ng];
-  }
   if(mode==='near' || mode==='far'){
     const withDist = jobs.map(j=>({
       ...j,
@@ -3308,44 +3338,12 @@ function _sortJobsByMode0(jobs, mode){
     return withDist;
   }
   if(mode==='tsp'){
-    // Nearest-neighbor TSP from base
+    // Óptima: menor tiempo de manejo por calles Y que el día termine lo más cerca posible de la base
     const withCoords = jobs.filter(j=>validCoord(j.client.lat,j.client.lng));
     const noCoords   = jobs.filter(j=>!validCoord(j.client.lat,j.client.lng));
     if(withCoords.length <= 1) return jobs;
     const basePt = [base.lat||base[0], base.lng||base[1]];
-    const unvisited = [...withCoords];
-    const ordered   = [];
-    let cur = basePt;
-    while(unvisited.length){
-      let best=null, bestD=Infinity;
-      unvisited.forEach(j=>{
-        const d=haversineKm(cur,[j.client.lat,j.client.lng]);
-        if(d<bestD){bestD=d;best=j;}
-      });
-      ordered.push({...best, _dist: bestD});
-      cur=[best.client.lat, best.client.lng];
-      unvisited.splice(unvisited.indexOf(best),1);
-    }
-    // Mejora 2-opt: vuelta completa base → paradas → base
-    const pts=[basePt,...ordered.map(j=>[j.client.lat,j.client.lng]),basePt];
-    const arr=[...ordered];
-    let improved=true, guard=0;
-    while(improved && guard++<50){
-      improved=false;
-      for(let i=1;i<pts.length-2;i++){
-        for(let k=i+1;k<pts.length-1;k++){
-          const d0=haversineKm(pts[i-1],pts[i])+haversineKm(pts[k],pts[k+1]);
-          const d1=haversineKm(pts[i-1],pts[k])+haversineKm(pts[i],pts[k+1]);
-          if(d1+1e-9<d0){
-            pts.splice(i,k-i+1,...pts.slice(i,k+1).reverse());
-            const seg=arr.slice(i-1,k).reverse();
-            arr.splice(i-1,k-i+1,...seg);
-            improved=true;
-          }
-        }
-      }
-    }
-    return [...arr, ...noCoords];
+    return [...cpTspEnd(withCoords,basePt,anc), ...noCoords];
   }
   return jobs;
 }
