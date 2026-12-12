@@ -11062,14 +11062,16 @@ if(typeof _menu==='function') window.showUserMenu=function(){
 
 </script>
 <script id="mejoras11">
-/* ═══ Stock de insumos (cloro, ácido, etc.) con aviso de mínimo y lista de compras ═══ */
+/* ═══ Stock de insumos (cloro, ácido, etc.): tarjetas con nivel, aviso de mínimo, "compré", alcance en visitas Plus y lista de compras ═══ */
 (function(){
 'use strict';
 const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const admin=()=>{try{return isAdminUser()}catch(e){return false}};
 const fmt=n=>Number(n).toLocaleString('es-AR',{maximumFractionDigits:2});
+const num=v=>Number(String(v).replace(',','.'));
 const low=s=>s.minimo>0&&s.cantidad<=s.minimo;
-let rows=[];
+const icon=n=>{ n=String(n||'').toLowerCase(); return /past|tablet/.test(n)?'💊':/cloro|hipoclor|tricloro|granulado/.test(n)?'🧴':/ácid|acid|muri/.test(n)?'⚗️':/alguic|alga/.test(n)?'🌿':/clarif|floc/.test(n)?'💧':/sal\b|salin/.test(n)?'🧂':/past|tablet/.test(n)?'💊':/ph|reduct|elevad|regul/.test(n)?'🧪':/filtro|arena|diatom/.test(n)?'🧱':'📦'; };
+let rows=[], filtro='todos', busca='';
 async function load(){
   const {data,error}=await sb.from('stock').select('*').eq('deleted',false).order('nombre');
   if(error) throw error; rows=data||[]; return rows;
@@ -11080,39 +11082,116 @@ async function setQty(s,q,redraw){
   if(error){ s.cantidad=old; redraw(); toast('⚠ No se pudo guardar: '+error.message); }
 }
 function compras(){ return rows.filter(low).map(s=>({s,falta:Math.max(0,(s.minimo*2)-s.cantidad)})); }
+// estado visual del nivel: rojo = en el mínimo o menos, ámbar = cerca, verde = bien
+function nivel(s){
+  if(!(s.minimo>0)) return {c:'n',p:null,t:''};
+  const p=Math.max(4,Math.min(100,s.cantidad/(s.minimo*3)*100));
+  if(s.cantidad<=s.minimo) return {c:'r',p,t:'Comprar'};
+  if(s.cantidad<=s.minimo*1.5) return {c:'a',p,t:'Por acabarse'};
+  return {c:'g',p,t:'Bien'};
+}
+const CSS=`
+.cps-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.cps-top h3{margin:0}
+.cps-pill{font-size:11px;font-weight:800;padding:5px 10px;border-radius:99px;white-space:nowrap}
+.cps-pill.ok{background:rgba(46,174,110,.18);color:#35c47f}.cps-pill.w{background:rgba(224,138,0,.2);color:#f0a020}
+.cps-tools{display:flex;gap:6px;align-items:center;margin-bottom:10px}
+.cps-search{flex:1;min-width:0;box-sizing:border-box;padding:9px 12px;border-radius:12px;border:1px solid var(--border,#ffffff2a);background:rgba(255,255,255,.06);color:var(--text,#fff);font-size:14px}
+.cps-chip{padding:8px 11px;border-radius:12px;font-size:12px;font-weight:800;border:1px solid var(--border,#ffffff2a);background:transparent;color:var(--text,#fff);white-space:nowrap}
+.cps-chip.on{background:var(--c6,#7bbde8);color:#00172d;border-color:transparent}
+.cps-alert{background:rgba(224,138,0,.13);border:1px solid rgba(224,138,0,.45);border-radius:14px;padding:10px 12px;font-size:12.5px;margin-bottom:10px}
+.cps-alert .b{display:flex;gap:8px;margin-top:8px}
+.cps-card{display:flex;flex-direction:column;gap:8px;padding:12px;margin-bottom:9px;border-radius:16px;background:rgba(255,255,255,.055);border:1px solid var(--border,#ffffff1a)}
+.cps-card.r{border-color:rgba(224,70,60,.55);background:rgba(224,70,60,.08)}
+.cps-hd{display:flex;align-items:center;gap:10px}
+.cps-ic{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:20px;background:rgba(255,255,255,.09);flex:none}
+.cps-nm{flex:1;min-width:0}.cps-nm b{display:block;font-size:14.5px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cps-nm small{display:block;font-size:11px;color:var(--text3,#9ab);margin-top:2px}
+.cps-q{text-align:right;line-height:1;cursor:pointer;flex:none}
+.cps-q b{font-size:24px;font-weight:900}.cps-q small{display:block;font-size:11px;color:var(--text3,#9ab);margin-top:3px}
+.cps-bar{height:7px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden}
+.cps-bar i{display:block;height:100%;border-radius:99px;transition:width .25s}
+.cps-bar i.g{background:#2eae6e}.cps-bar i.a{background:#e0a000}.cps-bar i.r{background:#e0463c}
+.cps-st{font-size:11px;font-weight:800;display:flex;justify-content:space-between;gap:8px}
+.cps-st .g{color:#35c47f}.cps-st .a{color:#f0a020}.cps-st .r{color:#ff6b5e}.cps-st span:last-child{color:var(--text3,#9ab);font-weight:600}
+.cps-ac{display:flex;gap:8px;align-items:center}
+.cps-rb{width:46px;height:42px;border-radius:12px;border:0;font-size:22px;font-weight:700;background:rgba(255,255,255,.1);color:var(--text,#fff);flex:none}
+.cps-rb:active{transform:scale(.94)}
+.cps-buy{flex:1;height:42px;border-radius:12px;border:0;font-size:13px;font-weight:800;background:var(--c6,#7bbde8);color:#00172d}
+.cps-ed{width:42px;height:42px;border-radius:12px;border:0;font-size:17px;background:rgba(255,255,255,.1);color:var(--text,#fff);flex:none}
+.cps-new{width:100%;margin-top:4px;min-height:48px;border-radius:14px;border:1.5px dashed var(--c6,#7bbde8);background:transparent;color:var(--c6,#7bbde8);font-size:14px;font-weight:800}
+.cps-empty{padding:26px 12px;text-align:center;opacity:.75;font-size:13px}
+.cps-f label{display:block;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--text3,#9ab);margin:12px 0 4px}
+.cps-f .h{font-size:11.5px;color:var(--text3,#9ab);margin-top:3px}
+.cps-g{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cps-un{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+html[data-theme="light"] .cps-card{background:#fff;border-color:rgba(10,60,110,.14)}
+html[data-theme="light"] .cps-card.r{background:#fff3f1}
+html[data-theme="light"] .cps-ic,html[data-theme="light"] .cps-rb,html[data-theme="light"] .cps-ed{background:rgba(10,60,110,.09);color:#0b2a4a}
+html[data-theme="light"] .cps-bar{background:rgba(10,60,110,.12)}
+html[data-theme="light"] .cps-search{background:rgba(10,60,110,.06);color:#0b2a4a;border-color:rgba(10,60,110,.25)}
+html[data-theme="light"] .cps-chip{color:#0b2a4a;border-color:rgba(10,60,110,.25)}
+html[data-theme="light"] .cps-chip.on,html[data-theme="light"] .cps-buy{background:#1a6ba8;color:#fff}
+html[data-theme="light"] .cps-new{color:#1a6ba8;border-color:#1a6ba8}
+`;
+(function(){ const st=document.createElement('style'); st.textContent=CSS; document.head.appendChild(st); })();
+
 window.cpxStock=async function(){
-  const sh=window.__cpxSheet('<h3>📦 Stock</h3><div id="cpx-st"><div style="padding:10px;opacity:.7">Cargando…</div></div>');
-  const box=sh.querySelector('#cpx-st');
+  filtro='todos'; busca='';
+  const sh=window.__cpxSheet('<div class="cps-top"><h3>📦 Stock</h3><span class="cps-pill" id="cps-pill"></span></div><div id="cps-tools"></div><div id="cps-al"></div><div id="cpx-st"><div class="cps-empty">Cargando…</div></div>');
+  const box=sh.querySelector('#cpx-st'), al=sh.querySelector('#cps-al'), tools=sh.querySelector('#cps-tools'), pill=sh.querySelector('#cps-pill');
+  let toolsOk=false;
+  const visibles=()=>rows.filter(s=>(filtro==='todos'||low(s))&&(!busca||(s.nombre||'').toLowerCase().includes(busca))).slice().sort((a,b)=>(low(b)-low(a))||String(a.nombre).localeCompare(String(b.nombre),'es'));
   const draw=()=>{
     const lb=compras();
-    box.innerHTML=(lb.length?`<div style="background:rgba(224,138,0,.14);border:1px solid rgba(224,138,0,.5);border-radius:10px;padding:8px 10px;font-size:12px;margin-bottom:8px"><b>⚠ Para comprar:</b> ${lb.map(x=>E(x.s.nombre)+' ('+fmt(x.s.cantidad)+' '+E(x.s.unidad)+')').join(' · ')}
-        <div style="display:flex;gap:8px;margin-top:6px"><button class="cpx-btn g" id="cpx-sl" style="flex:1">📋 Copiar lista</button><button class="cpx-btn g" id="cpx-sc" style="flex:1">🛒 Parada de compras</button></div></div>`:'')
-      +(rows.length?rows.map((s,i)=>`<div class="cpx-sr" style="display:flex;align-items:center;gap:8px"><div style="flex:1;min-width:0"><b>${E(s.nombre)}</b>${low(s)?' <span style="color:#e08a00;font-weight:800">⚠ bajo</span>':''}<small>${s.minimo>0?'Mínimo '+fmt(s.minimo)+' '+E(s.unidad):'Sin mínimo'}${s.consumo_plus>0?' · Plus: '+fmt(s.consumo_plus)+' '+E(s.unidad)+'/visita':''}</small></div>
-          <button class="cpx-btn g" data-m="${i}" style="padding:6px 12px" aria-label="Restar">−</button><span data-q="${i}" role="button" style="min-width:54px;text-align:center;font-weight:800;cursor:pointer" title="Tocá para escribir la cantidad">${fmt(s.cantidad)} <small style="display:inline">${E(s.unidad)}</small></span><button class="cpx-btn g" data-p="${i}" style="padding:6px 12px" aria-label="Sumar">+</button>${admin()?`<button class="cpx-btn g" data-e="${i}" style="padding:6px 8px" aria-label="Editar">⚙</button>`:''}</div>`).join(''):'<div style="padding:14px;text-align:center;opacity:.75">'+(admin()?'Todavía no cargaste insumos. Tocá "+ Nuevo insumo".':'Todavía no hay insumos cargados.')+'</div>')
-      +(admin()?'<button class="cpx-btn" style="width:100%;margin-top:10px" id="cpx-sn">+ Nuevo insumo</button>':'');
+    pill.className='cps-pill '+(lb.length?'w':'ok'); pill.textContent=!rows.length?'Sin insumos':(lb.length?'⚠ '+lb.length+' para comprar':'✅ Todo en orden');
+    if(!toolsOk&&rows.length>0){ toolsOk=true;
+      tools.className='cps-tools'; tools.innerHTML=(rows.length>5?'<input class="cps-search" id="cps-q" type="search" placeholder="🔍 Buscar insumo" autocomplete="off">':'')+'<button class="cps-chip on" data-f="todos">Todos</button><button class="cps-chip" data-f="bajos">Para comprar</button>';
+      const q=tools.querySelector('#cps-q'); if(q) q.oninput=()=>{ busca=q.value.trim().toLowerCase(); draw(); };
+      tools.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{ filtro=b.dataset.f; tools.querySelectorAll('[data-f]').forEach(x=>x.classList.toggle('on',x===b)); draw(); }); }
+    al.innerHTML=lb.length?`<div class="cps-alert"><b>🛒 Para comprar:</b> ${lb.map(x=>E(x.s.nombre)+' ('+fmt(x.s.cantidad)+' '+E(x.s.unidad)+')').join(' · ')}<div class="b"><button class="cpx-btn g" id="cpx-sl" style="flex:1">📋 Copiar lista</button><button class="cpx-btn g" id="cpx-sc" style="flex:1">🛒 Parada de compras</button></div></div>`:'';
+    const v=visibles();
+    box.innerHTML=(v.length?v.map(s=>{ const i=rows.indexOf(s), nv=nivel(s), vis=s.consumo_plus>0?Math.floor(s.cantidad/s.consumo_plus):null;
+      return `<div class="cps-card ${nv.c==='r'?'r':''}"><div class="cps-hd"><div class="cps-ic">${icon(s.nombre)}</div><div class="cps-nm"><b>${E(s.nombre)}</b><small>${s.minimo>0?'Aviso en '+fmt(s.minimo)+' '+E(s.unidad):'Sin aviso de mínimo'}${s.consumo_plus>0?' · ★ Plus '+fmt(s.consumo_plus)+'/visita':''}</small></div><div class="cps-q" data-q="${i}" role="button" title="Tocá para escribir la cantidad"><b>${fmt(s.cantidad)}</b><small>${E(s.unidad)}</small></div></div>
+        ${nv.p!=null?`<div class="cps-bar"><i class="${nv.c}" style="width:${nv.p}%"></i></div><div class="cps-st"><span class="${nv.c}">${nv.t}</span><span>${vis!=null?'Alcanza para ~'+vis+' visita'+(vis===1?'':'s')+' Plus':''}</span></div>`:(vis!=null?`<div class="cps-st"><span></span><span>Alcanza para ~${vis} visita${vis===1?'':'s'} Plus</span></div>`:'')}
+        <div class="cps-ac"><button class="cps-rb" data-m="${i}" aria-label="Restar uno">−</button><button class="cps-buy" data-b="${i}">➕ Compré</button><button class="cps-rb" data-p="${i}" aria-label="Sumar uno">+</button>${admin()?`<button class="cps-ed" data-e="${i}" aria-label="Editar">⚙</button>`:''}</div></div>`; }).join(''):`<div class="cps-empty">${rows.length?(filtro==='bajos'?'🎉 No hay nada para comprar':'No encontré ese insumo'):(admin()?'Todavía no cargaste insumos.<br>Empezá con el botón de abajo.':'Todavía no hay insumos cargados.')}</div>`)
+      +(admin()?'<button class="cps-new" id="cpx-sn">＋ Nuevo insumo</button>':'');
     box.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{ const s=rows[+b.dataset.m]; setQty(s,s.cantidad-1,draw); });
     box.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{ const s=rows[+b.dataset.p]; setQty(s,s.cantidad+1,draw); });
-    box.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{ const s=rows[+b.dataset.q]; const v=prompt('Cantidad de '+s.nombre+' ('+s.unidad+')',String(s.cantidad)); if(v==null) return; const n=Number(String(v).replace(',','.')); if(!(n>=0)){ toast('⚠ Número no válido'); return; } setQty(s,n,draw); });
+    box.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{ const s=rows[+b.dataset.b]; const v=prompt('¿Cuánto compraste de '+s.nombre+'? ('+s.unidad+')\nSe suma a lo que hay ('+fmt(s.cantidad)+')',''); if(v==null||v==='') return; const n=num(v); if(!(n>0)){ toast('⚠ Número no válido'); return; } setQty(s,s.cantidad+n,draw); toast('➕ Sumado: '+fmt(n)+' '+s.unidad+' de '+s.nombre); });
+    box.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{ const s=rows[+b.dataset.q]; const v=prompt('Cantidad que hay de '+s.nombre+' ('+s.unidad+')',String(s.cantidad)); if(v==null) return; const n=num(v); if(!(n>=0)){ toast('⚠ Número no válido'); return; } setQty(s,n,draw); });
     box.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>edit(rows[+b.dataset.e]));
     const nb=box.querySelector('#cpx-sn'); if(nb) nb.onclick=()=>edit(null);
-    const cl=box.querySelector('#cpx-sl'); if(cl) cl.onclick=async()=>{ const t='Compras Clean Pools:\n'+compras().map(x=>'• '+x.s.nombre+': hay '+fmt(x.s.cantidad)+' '+x.s.unidad+' (mín. '+fmt(x.s.minimo)+')').join('\n'); try{ await navigator.clipboard.writeText(t); toast('📋 Lista copiada'); }catch(e){ prompt('Copiá la lista:',t); } };
-    const cc=box.querySelector('#cpx-sc'); if(cc) cc.onclick=()=>{ const nm='Compras: '+compras().map(x=>x.s.nombre).join(', '); window.cpxCloseSheet(); if(typeof cpxShopAdd==='function'){ if(!document.getElementById('pg-ruta')||!document.getElementById('pg-ruta').classList.contains('on')){ try{ showPage('ruta'); }catch(e){} } setTimeout(()=>{ cpxShopAdd(); const i=document.getElementById('cpx-sn'); if(i) i.value=nm.slice(0,60); },200); } };
+    const cl=al.querySelector('#cpx-sl'); if(cl) cl.onclick=async()=>{ const t='Compras Clean Pools:\n'+compras().map(x=>'• '+x.s.nombre+': hay '+fmt(x.s.cantidad)+' '+x.s.unidad+' (mín. '+fmt(x.s.minimo)+')').join('\n'); try{ await navigator.clipboard.writeText(t); toast('📋 Lista copiada'); }catch(e){ prompt('Copiá la lista:',t); } };
+    const cc=al.querySelector('#cpx-sc'); if(cc) cc.onclick=()=>{ const nm='Compras: '+compras().map(x=>x.s.nombre).join(', '); window.cpxCloseSheet(); if(typeof cpxShopAdd==='function'){ if(!document.getElementById('pg-ruta')||!document.getElementById('pg-ruta').classList.contains('on')){ try{ showPage('ruta'); }catch(e){} } setTimeout(()=>{ cpxShopAdd(); const i=document.getElementById('cpx-sn'); if(i) i.value=nm.slice(0,60); },200); } };
   };
-  async function edit(s){
-    const n=prompt('Nombre del insumo',s?s.nombre:''); if(n==null||!n.trim()) return;
-    const u=prompt('Unidad (kg, L, u…)',s?s.unidad:'kg'); if(u==null||!u.trim()) return;
-    const mn=prompt('Avisarme cuando quede esta cantidad o menos (0 = sin aviso)',String(s?s.minimo:0)); if(mn==null) return;
-    const minimo=Number(String(mn).replace(',','.')); if(!(minimo>=0)){ toast('⚠ Mínimo no válido'); return; }
-    const cp0=prompt('Consumo fijo en cada mantenimiento PLUS ('+u.trim()+' por visita, 0 = no se descuenta solo)',String(s?s.consumo_plus||0:0)); if(cp0==null) return;
-    const consumo_plus=Number(String(cp0).replace(',','.')); if(!(consumo_plus>=0)){ toast('⚠ Consumo no válido'); return; }
-    let cant=s?s.cantidad:0; if(!s){ const c=prompt('Cantidad que hay ahora','0'); if(c==null) return; cant=Number(String(c).replace(',','.')); if(!(cant>=0)){ toast('⚠ Cantidad no válida'); return; } }
-    const p={nombre:n.trim().slice(0,80),unidad:u.trim().slice(0,12),minimo,consumo_plus,cantidad:cant};
-    const r=s?await sb.from('stock').update(p).eq('id',s.id):await sb.from('stock').insert(p);
-    if(r.error){ toast('⚠ '+r.error.message); return; }
-    if(s&&confirm('¿Eliminar "'+p.nombre+'" de la lista?\n\nAceptar = eliminar · Cancelar = dejarlo')) await sb.from('stock').update({deleted:true}).eq('id',s.id);
-    await load(); draw();
+  // formulario de alta / edición (solo administrador)
+  function edit(s){
+    const nuevo=!s, u0=s?s.unidad:'kg';
+    const f=window.__cpxSheet(`<div class="cps-top"><h3>${nuevo?'＋ Nuevo insumo':'⚙ Editar insumo'}</h3></div><div class="cps-f">
+      <label>Nombre</label><input class="cpx-in" id="cps-n" maxlength="80" placeholder="Ej: Cloro granulado" value="${E(s?s.nombre:'')}">
+      <label>Unidad</label><input class="cpx-in" id="cps-u" maxlength="12" value="${E(u0)}"><div class="cps-un">${['kg','L','u','g','ml'].map(x=>`<button type="button" class="cps-chip" data-u="${x}">${x}</button>`).join('')}</div>
+      <div class="cps-g"><div><label>Cantidad que hay</label><input class="cpx-in" id="cps-c" inputmode="decimal" value="${s?s.cantidad:0}"></div>
+      <div><label>Avisar cuando quede</label><input class="cpx-in" id="cps-m" inputmode="decimal" value="${s?s.minimo:0}"></div></div><div class="h">0 = sin aviso de mínimo</div>
+      <label>★ Consumo en cada visita Plus</label><input class="cpx-in" id="cps-p" inputmode="decimal" value="${s?(s.consumo_plus||0):0}"><div class="h">Se descuenta solo al completar un mantenimiento Plus (se puede cambiar por cliente). 0 = no se descuenta solo.</div>
+      </div><div style="display:flex;gap:8px;margin-top:16px"><button class="cpx-btn g" id="cps-x" style="flex:1">Cancelar</button><button class="cpx-btn" id="cps-ok" style="flex:2">Guardar</button></div>
+      ${nuevo?'':'<button class="cpx-btn r" id="cps-del" style="width:100%;margin-top:10px">🗑 Eliminar este insumo</button>'}`);
+    f.querySelectorAll('[data-u]').forEach(b=>{ b.onclick=()=>{ f.querySelector('#cps-u').value=b.dataset.u; f.querySelectorAll('[data-u]').forEach(x=>x.classList.toggle('on',x===b)); }; if(b.dataset.u===u0) b.classList.add('on'); });
+    const volver=()=>{ window.cpxStock(); };
+    f.querySelector('#cps-x').onclick=volver;
+    f.querySelector('#cps-ok').onclick=async()=>{
+      const nombre=f.querySelector('#cps-n').value.trim(), unidad=f.querySelector('#cps-u').value.trim();
+      const cantidad=num(f.querySelector('#cps-c').value||0), minimo=num(f.querySelector('#cps-m').value||0), consumo_plus=num(f.querySelector('#cps-p').value||0);
+      if(!nombre){ toast('⚠ Poné el nombre'); return; } if(!unidad){ toast('⚠ Poné la unidad'); return; }
+      if(!(cantidad>=0)||!(minimo>=0)||!(consumo_plus>=0)){ toast('⚠ Revisá los números'); return; }
+      const p={nombre:nombre.slice(0,80),unidad:unidad.slice(0,12),minimo,consumo_plus,cantidad};
+      const r=nuevo?await sb.from('stock').insert(p):await sb.from('stock').update(p).eq('id',s.id);
+      if(r.error){ toast('⚠ '+r.error.message); return; }
+      toast('✅ Guardado'); await window.cpxStock();
+    };
+    const d=f.querySelector('#cps-del'); if(d) d.onclick=async()=>{ if(!confirm('¿Eliminar "'+s.nombre+'" de la lista de insumos?')) return; const {error}=await sb.from('stock').update({deleted:true}).eq('id',s.id); if(error){ toast('⚠ '+error.message); return; } toast('🗑 Eliminado'); await window.cpxStock(); };
   }
-  try{ await load(); draw(); }catch(e){ box.innerHTML='<div style="padding:14px;opacity:.8">No se pudo cargar el stock (sin conexión).</div>'; }
+  try{ await load(); draw(); }catch(e){ box.innerHTML='<div class="cps-empty">No se pudo cargar el stock (sin conexión).</div>'; }
 };
 const _menu=window.showUserMenu;
 if(typeof _menu==='function') window.showUserMenu=function(){
