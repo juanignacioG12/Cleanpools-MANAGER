@@ -11184,7 +11184,8 @@ async function alCompletar(e,dateKey){
   const c=getClientById(e.clientId); if(!c) return;
   const rows=await stock(); if(!rows.length) return;       // sin insumos cargados no molesta
   if(cpIsPlus(c)&&!isLimpJob(e,c)){
-    const list=rows.filter(s=>s.consumo_plus>0).map(s=>({i:s.id,n:s.nombre,u:s.unidad,q:Number(s.consumo_plus)}));
+    const pq=(c.plan&&c.plan.plusQuim)||{};   // consumo propio de este cliente (si lo tiene); si no, el general del stock
+    const list=rows.map(s=>({i:s.id,n:s.nombre,u:s.unidad,q:Number(pq[s.id]!=null?pq[s.id]:s.consumo_plus)||0})).filter(x=>x.q>0);
     if(list.length){ await aplicar(e,dateKey,list); toast('★ Plus · descontado: '+list.map(x=>x.n+' '+fmt(x.q)+' '+x.u).join(', ')); return; }
   }
   hoja(e,dateKey,rows,c);
@@ -11271,6 +11272,57 @@ if(typeof _rf==='function') window.asRemoveRecurrenceFuture=function(){
   try{ if(asCtx){ const e=(schedule[asCtx.dateKey]||[])[asCtx.idx]; if(e&&e.recurrenceId){ Object.keys(schedule).forEach(k=>(schedule[k]||[]).forEach(x=>{ if(x.recurrenceId===e.recurrenceId&&x.supabase_id&&moved[x.supabase_id]) delete moved[x.supabase_id]; })); save(); } } }catch(_){}
   return _rf.apply(this,arguments);
 };
+})();
+
+</script>
+<script id="mejoras14">
+/* ═══ Plan Plus: consumo de químicos propio de cada cliente (editable). Si no se toca, vale el consumo general del stock ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Number(n).toLocaleString('es-AR',{maximumFractionDigits:2});
+let PQ={};   // consumo propio del cliente que se está editando (id de insumo → cantidad)
+const _fill=window.cpPlanFill, _read=window.cpPlanRead;
+window.cpPlanFill=function(c){
+  const r=_fill.apply(this,arguments);
+  try{
+    PQ=Object.assign({},(c&&c.plan&&c.plan.plusQuim)||{});
+    const chk=document.getElementById('nc-plan-plus'); if(!chk) return r;
+    let b=document.getElementById('cpx-pq-btn');
+    if(!b){ b=document.createElement('button'); b.type='button'; b.id='cpx-pq-btn'; b.className='cpx-btn g'; b.style.cssText='margin:6px 0;padding:7px 12px;font-size:12px;display:block'; b.onclick=abrir; chk.closest('label').insertAdjacentElement('afterend',b); }
+    pintar();
+    if(!chk.__pq){ chk.__pq=1; chk.addEventListener('change',pintar); }
+  }catch(e){ console.warn('[plus químicos]',e); }
+  return r;
+};
+window.cpPlanRead=function(prev){
+  const out=_read.apply(this,arguments);
+  const keys=Object.keys(PQ).filter(k=>PQ[k]!=null);
+  if(out.plus&&keys.length){ out.plusQuim={}; keys.forEach(k=>{ out.plusQuim[k]=PQ[k]; }); } else delete out.plusQuim;
+  return out;
+};
+function pintar(){
+  const b=document.getElementById('cpx-pq-btn'), chk=document.getElementById('nc-plan-plus'); if(!b||!chk) return;
+  b.style.display=chk.checked?'block':'none';
+  const n=Object.keys(PQ).length;
+  b.textContent='🧪 Químicos de cada visita Plus'+(n?' · personalizado ('+n+')':' · valores generales');
+}
+async function abrir(){
+  let rows=[];
+  try{ const {data,error}=await sb.from('stock').select('*').eq('deleted',false).order('nombre'); if(error) throw error; rows=data||[]; }catch(e){ toast('⚠ No se pudo traer el stock (¿sin conexión?)'); return; }
+  if(!rows.length){ toast('Primero cargá insumos en 📦 Stock'); return; }
+  const val={}; rows.forEach(s=>{ val[s.id]=PQ[s.id]!=null?Number(PQ[s.id]):Number(s.consumo_plus)||0; });
+  const sh=window.__cpxSheet('<h3>🧪 Químicos por visita Plus</h3><div style="font-size:12px;opacity:.75;margin-bottom:6px">Se descuentan solos al completar un mantenimiento Plus de este cliente. Lo que no cambies usa el valor general.</div><div id="cpx-pqb"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="cpx-btn g" id="cpx-pq0" style="flex:1">Volver a valores generales</button><button class="cpx-btn" id="cpx-pq1" style="flex:1">Listo</button></div>');
+  const box=sh.querySelector('#cpx-pqb');
+  const draw=()=>{ box.innerHTML=rows.map((s,i)=>{ const own=PQ[s.id]!=null||val[s.id]!==(Number(s.consumo_plus)||0);
+    return `<div class="cpx-sr" style="display:flex;align-items:center;gap:8px"><div style="flex:1;min-width:0"><b>${E(s.nombre)}</b><small>General: ${fmt(s.consumo_plus||0)} ${E(s.unidad)}${own?' · <b>propio</b>':''}</small></div><button class="cpx-btn g" data-m="${i}" style="padding:6px 12px">−</button><span data-q="${i}" role="button" style="min-width:58px;text-align:center;font-weight:800;cursor:pointer">${fmt(val[s.id])} ${E(s.unidad)}</span><button class="cpx-btn g" data-p="${i}" style="padding:6px 12px">+</button></div>`; }).join('');
+    box.querySelectorAll('[data-m]').forEach(x=>x.onclick=()=>{ const s=rows[+x.dataset.m]; val[s.id]=Math.max(0,Math.round((val[s.id]-0.5)*100)/100); draw(); });
+    box.querySelectorAll('[data-p]').forEach(x=>x.onclick=()=>{ const s=rows[+x.dataset.p]; val[s.id]=Math.round((val[s.id]+0.5)*100)/100; draw(); });
+    box.querySelectorAll('[data-q]').forEach(x=>x.onclick=()=>{ const s=rows[+x.dataset.q]; const v=prompt('Consumo de '+s.nombre+' en cada visita Plus ('+s.unidad+')',String(val[s.id])); if(v==null) return; const n=Number(String(v).replace(',','.')); if(n>=0){ val[s.id]=n; draw(); } }); };
+  draw();
+  sh.querySelector('#cpx-pq0').onclick=()=>{ PQ={}; pintar(); window.cpxCloseSheet(); toast('Vuelve a usar los valores generales'); };
+  sh.querySelector('#cpx-pq1').onclick=()=>{ PQ={}; rows.forEach(s=>{ if(val[s.id]!==(Number(s.consumo_plus)||0)) PQ[s.id]=val[s.id]; }); pintar(); window.cpxCloseSheet(); toast('🧪 Guardalo con el botón de guardar del cliente'); };
+}
 })();
 
 </script>
