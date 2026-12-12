@@ -2575,7 +2575,7 @@ function showClientHistory(clientId){
         <div class="hist-info">
           <div class="hist-date">${dateStr} ${v.time?'· '+v.time:''}</div>
           <div class="hist-svc">${cpJobSvc(v,cl)} · <span style="color:${v.status==='done'?'var(--green)':'var(--text3)'}">${stLabel}</span></div>
-          ${(v.acidoLitros!=null||v.duracionMin!=null||v.dificultad)?'<div class="hist-notes">🧪 '+[v.acidoLitros!=null?v.acidoLitros+' L':'',v.duracionMin!=null?'⏱ '+fmtHs(v.duracionMin):'',v.dificultad?(DIF_ICON[v.dificultad]||'')+' '+(DIF_LABEL[v.dificultad]||v.dificultad):''].filter(Boolean).join(' · ')+'</div>':''}
+          ${(()=>{ const _m=!isLimpJob(v,cl)&&v.tipo!=='puntual'; return (!_m&&(v.acidoLitros!=null||v.duracionMin!=null)||v.dificultad); })()?'<div class="hist-notes">🧪 '+[(!isLimpJob(v,cl)&&v.tipo!=='puntual')?'':(v.acidoLitros!=null?v.acidoLitros+' L':''),(!isLimpJob(v,cl)&&v.tipo!=='puntual')?'':(v.duracionMin!=null?'⏱ '+fmtHs(v.duracionMin):''),v.dificultad?(DIF_ICON[v.dificultad]||'')+' '+(DIF_LABEL[v.dificultad]||v.dificultad):''].filter(Boolean).join(' · ')+'</div>':''}
           ${v.notes?'<div class="hist-notes">📝 '+v.notes+'</div>':''}
         </div>
         <div class="cp-px" style="font-size:11px;font-weight:800;color:var(--c6);flex-shrink:0">
@@ -3920,6 +3920,20 @@ function setDificultad(v){
   h.value = (h.value===v && v) ? '' : v; // tocar de nuevo deselecciona
   document.querySelectorAll('#dl-dif-pills .dif-pill').forEach(el=>el.classList.toggle('on',el.dataset.v===h.value));
 }
+// Mantenimiento: no se pide ácido ni tiempo; al guardar se le asignan 30 min fijos
+const MANT_MIN=30;
+function dlEsMant(){
+  const sel=(document.getElementById('dl-tipo')||{}).value||'';
+  if(sel==='mant') return true;
+  if(sel!=='') return false;                       // limpieza / bomba / filtro: se piden los datos
+  if(!asCtx) return false;
+  const e=(schedule[asCtx.dateKey]||[])[asCtx.idx]; if(!e) return false;
+  return e.tipo!=='puntual' && !isLimpJob(e,getClientById(e.clientId));
+}
+function dlMantMode(){
+  const m=dlEsMant();
+  ['dl-f-acido','dl-f-tiempo'].forEach(id=>{ const x=document.getElementById(id); if(x) x.style.display=m?'none':''; });
+}
 function asEditDetalleLimpieza(){
   if(!asCtx)return;
   const e=schedule[asCtx.dateKey][asCtx.idx];
@@ -3936,6 +3950,7 @@ function asEditDetalleLimpieza(){
   setv('dl-gastos',(ci.gastos!=null?ci.gastos:ci.costoArena)); // costoArena = nombre viejo del mismo dato
   document.getElementById('dl-tipo').value=ci.tipo||'';
   document.getElementById('dl-mo').value=ci.manoObra!=null?ci.manoObra:'';
+  dlMantMode();
   closeModal('actions');
   openModal('detlimp');
 }
@@ -3945,9 +3960,12 @@ function saveDetalleLimpieza(){
   const e=schedule[dateKey][idx];
   const acido = document.getElementById('dl-acido').value;
   const tiempo = document.getElementById('dl-tiempo').value;
-  e.acidoLitros = acido!=='' ? parseFloat(acido.replace(',','.')) : null;
-  const hs = tiempo!=='' ? parseFloat(String(tiempo).replace(',','.')) : NaN;
-  e.duracionMin = isNaN(hs) ? null : Math.round(hs*60);
+  if(dlEsMant()){ e.duracionMin = MANT_MIN; }       // mantenimiento: 30 min fijos, sin cargar ácido ni tiempo
+  else{
+    e.acidoLitros = acido!=='' ? parseFloat(acido.replace(',','.')) : null;
+    const hs = tiempo!=='' ? parseFloat(String(tiempo).replace(',','.')) : NaN;
+    e.duracionMin = isNaN(hs) ? null : Math.round(hs*60);
+  }
   e.dificultad = document.getElementById('dl-dificultad').value || null;
   // Valores y datos para el informe (un solo campo 'cierre' que viaja a Supabase).
   // Lo que no se carga queda en 0 (no se guarda).
@@ -8583,11 +8601,11 @@ function exportToGoogleCalendar(dateKey){
       <input class="minput" id="dl-gastos" type="number" min="0" inputmode="numeric" placeholder="0">
     </div>
     <div class="mlabel" style="margin:12px 0 6px;color:var(--c6)">🧪 Datos del trabajo</div>
-    <div class="mfield">
+    <div class="mfield" id="dl-f-acido">
       <div class="mlabel">Ácido usado (litros)</div>
       <input class="minput" id="dl-acido" type="number" step="0.1" placeholder="Ej: 2.5">
     </div>
-    <div class="mfield">
+    <div class="mfield" id="dl-f-tiempo">
       <div class="mlabel">Tiempo que tardó (horas)</div>
       <input class="minput" id="dl-tiempo" type="number" step="0.25" min="0" inputmode="decimal" placeholder="Ej: 1 o 2,5">
     </div>
@@ -8602,7 +8620,7 @@ function exportToGoogleCalendar(dateKey){
     </div>
     <div class="mfield">
       <div class="mlabel">Tipo de trabajo (para el informe)</div>
-      <select class="minput" id="dl-tipo">
+      <select class="minput" id="dl-tipo" onchange="dlMantMode()">
         <option value="">Automático (según el cliente)</option>
         <option value="limpieza">Limpieza profunda / total</option>
         <option value="mant">Mantenimiento</option>
