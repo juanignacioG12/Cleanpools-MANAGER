@@ -11133,6 +11133,30 @@ html[data-theme="light"] .cps-search{background:rgba(10,60,110,.06);color:#0b2a4
 html[data-theme="light"] .cps-chip{color:#0b2a4a;border-color:rgba(10,60,110,.25)}
 html[data-theme="light"] .cps-chip.on,html[data-theme="light"] .cps-buy{background:#1a6ba8;color:#fff}
 html[data-theme="light"] .cps-new{color:#1a6ba8;border-color:#1a6ba8}
+.cps-fh{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.cps-fh .cps-ic{width:48px;height:48px;font-size:25px}
+.cps-fh h3{margin:0;font-size:17px}.cps-fh small{display:block;font-size:12px;color:var(--text3,#9ab);margin-top:2px}
+.cps-sec{background:rgba(255,255,255,.055);border:1px solid var(--border,#ffffff1a);border-radius:16px;padding:12px 12px 14px;margin-bottom:10px}
+.cps-sec>.t{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--c6,#7bbde8);margin-bottom:8px}
+.cps-sec label{display:block;font-size:12.5px;font-weight:700;margin:10px 0 5px}
+.cps-sec label:first-of-type{margin-top:0}
+.cps-sec .h{font-size:11.5px;color:var(--text3,#9ab);margin-top:5px;line-height:1.35}
+.cps-in{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:1px solid var(--border,#ffffff2a);background:rgba(255,255,255,.06);color:var(--text,#fff);font-size:16px}
+.cps-un{display:flex;gap:6px;flex-wrap:wrap}
+.cps-un .cps-chip{flex:1;min-width:48px;text-align:center;padding:11px 6px;font-size:14px}
+.cps-sp{display:flex;align-items:center;gap:8px}
+.cps-sp .cps-rb{width:48px;height:48px}
+.cps-sp input{flex:1;min-width:0;box-sizing:border-box;text-align:center;font-size:22px;font-weight:900;padding:8px;height:48px;border-radius:12px;border:1px solid var(--border,#ffffff2a);background:rgba(255,255,255,.06);color:var(--text,#fff)}
+.cps-sp span{font-size:13px;color:var(--text3,#9ab);min-width:24px}
+.cps-prev{margin-top:10px;padding:9px 10px;border-radius:12px;background:rgba(255,255,255,.05);font-size:12px}
+.cps-prev .cps-bar{margin:6px 0 5px}
+.cps-foot{display:flex;gap:8px;margin-top:6px}
+.cps-del{width:100%;margin-top:12px;min-height:44px;border-radius:12px;border:1px solid rgba(224,70,60,.5);background:transparent;color:#ff6b5e;font-size:13px;font-weight:800}
+html[data-theme="light"] .cps-sec{background:#fff;border-color:rgba(10,60,110,.14)}
+html[data-theme="light"] .cps-sec>.t{color:#1a6ba8}
+html[data-theme="light"] .cps-in,html[data-theme="light"] .cps-sp input{background:rgba(10,60,110,.06);color:#0b2a4a;border-color:rgba(10,60,110,.25)}
+html[data-theme="light"] .cps-prev{background:rgba(10,60,110,.06)}
+html[data-theme="light"] .cps-del{color:#c0392b}
 `;
 (function(){ const st=document.createElement('style'); st.textContent=CSS; document.head.appendChild(st); })();
 
@@ -11167,23 +11191,44 @@ window.cpxStock=async function(){
   };
   // formulario de alta / edición (solo administrador)
   function edit(s){
-    const nuevo=!s, u0=s?s.unidad:'kg';
-    const f=window.__cpxSheet(`<div class="cps-top"><h3>${nuevo?'＋ Nuevo insumo':'⚙ Editar insumo'}</h3></div><div class="cps-f">
-      <label>Nombre</label><input class="cpx-in" id="cps-n" maxlength="80" placeholder="Ej: Cloro granulado" value="${E(s?s.nombre:'')}">
-      <label>Unidad</label><input class="cpx-in" id="cps-u" maxlength="12" value="${E(u0)}"><div class="cps-un">${['kg','L','u','g','ml'].map(x=>`<button type="button" class="cps-chip" data-u="${x}">${x}</button>`).join('')}</div>
-      <div class="cps-g"><div><label>Cantidad que hay</label><input class="cpx-in" id="cps-c" inputmode="decimal" value="${s?s.cantidad:0}"></div>
-      <div><label>Avisar cuando quede</label><input class="cpx-in" id="cps-m" inputmode="decimal" value="${s?s.minimo:0}"></div></div><div class="h">0 = sin aviso de mínimo</div>
-      <label>★ Consumo en cada visita Plus</label><input class="cpx-in" id="cps-p" inputmode="decimal" value="${s?(s.consumo_plus||0):0}"><div class="h">Se descuenta solo al completar un mantenimiento Plus (se puede cambiar por cliente). 0 = no se descuenta solo.</div>
-      </div><div style="display:flex;gap:8px;margin-top:16px"><button class="cpx-btn g" id="cps-x" style="flex:1">Cancelar</button><button class="cpx-btn" id="cps-ok" style="flex:2">Guardar</button></div>
-      ${nuevo?'':'<button class="cpx-btn r" id="cps-del" style="width:100%;margin-top:10px">🗑 Eliminar este insumo</button>'}`);
-    f.querySelectorAll('[data-u]').forEach(b=>{ b.onclick=()=>{ f.querySelector('#cps-u').value=b.dataset.u; f.querySelectorAll('[data-u]').forEach(x=>x.classList.toggle('on',x===b)); }; if(b.dataset.u===u0) b.classList.add('on'); });
-    const volver=()=>{ window.cpxStock(); };
-    f.querySelector('#cps-x').onclick=volver;
+    const nuevo=!s, UN=['kg','L','u','g','ml'], u0=s?s.unidad:'kg', otra=!UN.includes(u0);
+    const stp=(id,v,step)=>`<div class="cps-sp"><button type="button" class="cps-rb" data-s="${id}" data-d="-${step}" aria-label="Menos">−</button><input id="${id}" inputmode="decimal" value="${v}"><button type="button" class="cps-rb" data-s="${id}" data-d="${step}" aria-label="Más">+</button></div>`;
+    const f=window.__cpxSheet(`<div class="cps-fh"><div class="cps-ic" id="cps-ic">${icon(s?s.nombre:'')}</div><div><h3>${nuevo?'Nuevo insumo':E(s.nombre)}</h3><small>${nuevo?'Cargá los datos del producto':'Editar datos del insumo'}</small></div></div>
+      <div class="cps-sec"><div class="t">Producto</div>
+        <label for="cps-n">Nombre</label><input class="cps-in" id="cps-n" maxlength="80" placeholder="Ej: Cloro granulado" value="${E(s?s.nombre:'')}">
+        <label>¿En qué se mide?</label><div class="cps-un">${UN.map(x=>`<button type="button" class="cps-chip${x===u0?' on':''}" data-u="${x}">${x==='u'?'unid.':x}</button>`).join('')}<button type="button" class="cps-chip${otra?' on':''}" data-u="*">otra</button></div>
+        <input class="cps-in" id="cps-u" maxlength="12" placeholder="Escribí la unidad" value="${otra?E(u0):''}" style="margin-top:8px;display:${otra?'block':'none'}">
+      </div>
+      <div class="cps-sec"><div class="t">Cantidad y aviso</div>
+        <label>Cuánto hay ahora</label>${stp('cps-c',s?s.cantidad:0,1)}
+        <label>Avisarme cuando quede</label>${stp('cps-m',s?s.minimo:0,1)}
+        <div class="cps-prev" id="cps-pv"></div>
+      </div>
+      <div class="cps-sec"><div class="t">★ Mantenimiento Plus</div>
+        <label>Consumo en cada visita</label>${stp('cps-p',s?(s.consumo_plus||0):0,0.25)}
+        <div class="h" id="cps-ph"></div>
+      </div>
+      <div class="cps-foot"><button class="cpx-btn g" id="cps-x" style="flex:1">Cancelar</button><button class="cpx-btn" id="cps-ok" style="flex:2">${nuevo?'Agregar insumo':'Guardar cambios'}</button></div>
+      ${nuevo?'':'<button class="cps-del" id="cps-del">🗑 Eliminar este insumo</button>'}`);
+    const $=i=>f.querySelector('#'+i), val=i=>{ const n=num($(i).value||0); return n>=0?n:NaN; };
+    const unit=()=>$('cps-u').style.display==='none'?(f.querySelector('.cps-un .on')||{dataset:{u:'kg'}}).dataset.u:$('cps-u').value.trim();
+    const upd=()=>{
+      const c=val('cps-c'), m=val('cps-m'), p=val('cps-p'), u=unit()||'';
+      $('cps-ic').textContent=icon($('cps-n').value);
+      const nv=nivel({cantidad:c||0,minimo:m||0});
+      $('cps-pv').innerHTML=m>0?`<div class="cps-st"><span class="${nv.c}">${nv.t||''}</span><span>Te aviso al llegar a ${fmt(m)} ${E(u)}</span></div><div class="cps-bar"><i class="${nv.c}" style="width:${nv.p||0}%"></i></div><div style="color:var(--text3,#9ab)">Con lo que hay ahora: ${fmt(c||0)} ${E(u)}</div>`:'<span style="color:var(--text3,#9ab)">Sin aviso de mínimo. Poné un valor mayor a 0 para que te avise cuando se esté acabando.</span>';
+      $('cps-ph').textContent=p>0?`Se descuenta solo al completar un mantenimiento Plus (se puede cambiar por cliente). Con lo que hay alcanza para ~${Math.floor((c||0)/p)} visitas.`:'0 = no se descuenta solo. Si es mayor a 0, se resta al completar un mantenimiento Plus.';
+    };
+    f.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>{ f.querySelectorAll('[data-u]').forEach(x=>x.classList.toggle('on',x===b)); const o=b.dataset.u==='*'; $('cps-u').style.display=o?'block':'none'; if(o) $('cps-u').focus(); upd(); });
+    f.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{ const i=$(b.dataset.s); const n=Math.max(0,Math.round(((num(i.value)||0)+Number(b.dataset.d))*100)/100); i.value=n; upd(); });
+    f.querySelectorAll('input').forEach(i=>i.addEventListener('input',upd));
+    upd();
+    f.querySelector('#cps-x').onclick=()=>{ window.cpxStock(); };
     f.querySelector('#cps-ok').onclick=async()=>{
-      const nombre=f.querySelector('#cps-n').value.trim(), unidad=f.querySelector('#cps-u').value.trim();
-      const cantidad=num(f.querySelector('#cps-c').value||0), minimo=num(f.querySelector('#cps-m').value||0), consumo_plus=num(f.querySelector('#cps-p').value||0);
-      if(!nombre){ toast('⚠ Poné el nombre'); return; } if(!unidad){ toast('⚠ Poné la unidad'); return; }
-      if(!(cantidad>=0)||!(minimo>=0)||!(consumo_plus>=0)){ toast('⚠ Revisá los números'); return; }
+      const nombre=$('cps-n').value.trim(), unidad=unit();
+      const cantidad=val('cps-c'), minimo=val('cps-m'), consumo_plus=val('cps-p');
+      if(!nombre){ toast('⚠ Poné el nombre'); $('cps-n').focus(); return; } if(!unidad){ toast('⚠ Elegí la unidad'); return; }
+      if(isNaN(cantidad)||isNaN(minimo)||isNaN(consumo_plus)){ toast('⚠ Revisá los números'); return; }
       const p={nombre:nombre.slice(0,80),unidad:unidad.slice(0,12),minimo,consumo_plus,cantidad};
       const r=nuevo?await sb.from('stock').insert(p):await sb.from('stock').update(p).eq('id',s.id);
       if(r.error){ toast('⚠ '+r.error.message); return; }
