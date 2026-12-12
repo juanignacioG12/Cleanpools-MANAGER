@@ -11669,30 +11669,34 @@ function zip(files){
 const colName=i=>{ let s=''; i++; while(i>0){ const m=(i-1)%26; s=String.fromCharCode(65+m)+s; i=Math.floor((i-1)/26); } return s; };
 const clean=s=>String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
 // celda: {v, t:'d'|'$'|'n'|'s'|'b'}  (fecha / pesos / número / texto / título)
-function sheetXml(cols,rows,widths,noFilter){
+function sheetXml(cols,rows,widths,noFilter,si){
   let x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>';
   cols.forEach((c,i)=>{ x+='<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+((widths&&widths[i])||Math.min(40,Math.max(10,String(c).length+3)))+'" customWidth="1"/>'; });
-  x+='</cols><sheetData><row r="1" ht="22" customHeight="1">'+cols.map((c,i)=>'<c r="'+colName(i)+'1" s="1" t="inlineStr"><is><t>'+E(clean(c))+'</t></is></c>').join('')+'</row>';
+  x+='</cols><sheetData><row r="1" ht="22" customHeight="1">'+cols.map((c,i)=>'<c r="'+colName(i)+'1" s="1" t="s"><v>'+si(c)+'</v></c>').join('')+'</row>';
   rows.forEach((r,ri)=>{ x+='<row r="'+(ri+2)+'">';
     r.forEach((c,i)=>{ if(c==null||c===''||(typeof c==='object'&&(c.v==null||c.v===''))) return;
       const o=(typeof c==='object')?c:{v:c,t:typeof c==='number'?'n':'s'}, ref=colName(i)+(ri+2);
       if(o.t==='d') x+='<c r="'+ref+'" s="2"><v>'+o.v+'</v></c>';
       else if(o.t==='$') x+='<c r="'+ref+'" s="3"><v>'+Math.round(o.v)+'</v></c>';
       else if(o.t==='n') x+='<c r="'+ref+'" s="4"><v>'+(Math.round(o.v*100)/100)+'</v></c>';
-      else if(o.t==='b') x+='<c r="'+ref+'" s="5" t="inlineStr"><is><t xml:space="preserve">'+E(clean(o.v))+'</t></is></c>';
-      else x+='<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+E(clean(o.v))+'</t></is></c>'; });
+      else if(o.t==='b') x+='<c r="'+ref+'" s="5" t="s"><v>'+si(o.v)+'</v></c>';
+      else x+='<c r="'+ref+'" t="s"><v>'+si(o.v)+'</v></c>'; });
     x+='</row>'; });
   x+='</sheetData>'+(rows.length&&!noFilter?'<autoFilter ref="A1:'+colName(cols.length-1)+(rows.length+1)+'"/>':'')+'<pageMargins left="0.5" right="0.5" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>';
   return x;
 }
 function workbook(sheets){
-  const files=[];
-  files.push({name:'[Content_Types].xml',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheets.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>'});
-  files.push({name:'_rels/.rels',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'});
+  const files=[]; const sst=[], sidx=new Map(); let sref=0;
+  const si=v=>{ v=clean(v); sref++; let i=sidx.get(v); if(i===undefined){ i=sst.length; sst.push(v); sidx.set(v,i); } return i; };
+  files.push({name:'[Content_Types].xml',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>'+sheets.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>'});
+  files.push({name:'_rels/.rels',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>'});
+  files.push({name:'docProps/core.xml',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:creator>Clean Pools</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">'+new Date().toISOString().slice(0,19)+'Z</dcterms:created></cp:coreProperties>'});
+  files.push({name:'docProps/app.xml',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Excel</Application></Properties>'});
   files.push({name:'xl/workbook.xml',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+sheets.map((s,i)=>'<sheet name="'+E(s.name.replace(/[\\\/\?\*\[\]:]/g,'').slice(0,31))+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets></workbook>'});
-  files.push({name:'xl/_rels/workbook.xml.rels',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+sheets.map((s,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+'<Relationship Id="rId'+(sheets.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'});
+  files.push({name:'xl/_rels/workbook.xml.rels',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+sheets.map((s,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+'<Relationship Id="rId'+(sheets.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId'+(sheets.length+2)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>'});
   files.push({name:'xl/styles.xml',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1A6BA8"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'});
-  sheets.forEach((s,i)=>files.push({name:'xl/worksheets/sheet'+(i+1)+'.xml',data:sheetXml(s.cols,s.rows,s.widths,s.noFilter)}));
+  sheets.forEach((s,i)=>files.push({name:'xl/worksheets/sheet'+(i+1)+'.xml',data:sheetXml(s.cols,s.rows,s.widths,s.noFilter,si)}));
+  files.push({name:'xl/sharedStrings.xml',data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="'+sref+'" uniqueCount="'+sst.length+'">'+sst.map(t=>'<si><t xml:space="preserve">'+E(t)+'</t></si>').join('')+'</sst>'});
   return zip(files);
 }
 window.cpxXlsxBuild=workbook;   // (para pruebas)
@@ -11768,18 +11772,34 @@ window.cpxExcel=function(){
   const sh=window.__cpxSheet('<h3>📊 Exportar a Excel</h3><div style="font-size:12px;opacity:.75;margin-bottom:8px">Un solo archivo: <b>Informe completo</b> (todo junto, una fila por trabajo con cliente, material, tipo, cobrado, ácido, horas y más) y además hojas separadas: <b>Mantenimientos</b>, <b>Limpiezas</b>, <b>Otros trabajos</b>, <b>Clientes</b>, <b>Stock</b> y un <b>Resumen</b>.</div>'
     +'<div class="cpx-row"><span>Desde</span><input type="date" class="cpx-in" id="xl-d" style="width:auto" value="'+d0+'"></div><div class="cpx-row"><span>Hasta</span><input type="date" class="cpx-in" id="xl-h" style="width:auto" value="'+d1+'"></div>'
     +'<div style="font-size:11.5px;opacity:.65;margin:4px 2px 10px">Incluye valores y cobros: guardalo en un lugar seguro.</div><button class="cpx-btn" id="xl-go" style="width:100%">⬇ Descargar Excel</button><div id="xl-st" style="font-size:12px;opacity:.8;margin-top:8px;text-align:center"></div>');
+  // trae TODOS los trabajos del período, de a 1000 (la base devuelve como máximo 1000 por consulta)
+  async function traer(from,to){
+    const out=[];
+    for(let p=0;p<60;p++){
+      const {data,error}=await sb.from('trabajos').select('*,asignaciones(user_id),clientes(*)').gte('fecha',from).lte('fecha',to).order('fecha').order('id').range(p*1000,p*1000+999);
+      if(error) throw error; out.push(...(data||[])); if(!data||data.length<1000) break;
+    }
+    await cpPx(out,'t');
+    const por={}; out.forEach(t=>{ (por[t.fecha]=por[t.fecha]||[]).push(t); });
+    Object.keys(por).forEach(k=>_mergeTrabajosIntoSchedule(k,por[k]));
+    return out.length;
+  }
   sh.querySelector('#xl-go').onclick=async()=>{
     const from=sh.querySelector('#xl-d').value, to=sh.querySelector('#xl-h').value, st=sh.querySelector('#xl-st');
     if(!from||!to||from>to){ toast('⚠ Revisá las fechas'); return; }
     const btn=sh.querySelector('#xl-go'); btn.disabled=true; st.textContent='Trayendo todos los datos…';
-    let names={}, stock=[];
-    try{ if(navigator.onLine){ await syncHistoryAll(); } }catch(e){ st.textContent='⚠ Sin conexión completa: se exporta lo que hay guardado en este teléfono'; }
+    let names={}, stock=[], nube=null, aviso='';
+    try{ if(navigator.onLine) nube=await traer(from,to); else aviso='Sin conexión: se exporta lo que hay guardado en este teléfono. '; }catch(e){ aviso='⚠ No se pudo traer todo de la nube ('+(e.message||e)+'): se exporta lo que hay en este teléfono. '; }
     try{ const {data}=await sb.from('users').select('id,nombre'); (data||[]).forEach(u=>names[u.id]=u.nombre); }catch(e){}
     try{ const {data}=await sb.from('stock').select('*').eq('deleted',false).order('nombre'); stock=data||[]; }catch(e){}
     try{
-      const blob=workbook(build(from,to,names,stock));
-      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='CleanPools-datos-'+TODAY_KEY+'.xlsx'; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },4000);
-      st.textContent='✅ Listo: revisá tus descargas'; toast('📊 Excel generado');
+      const hojas=build(from,to,names,stock), n=nm=>(hojas.find(h=>h.name===nm)||{rows:[]}).rows.length;
+      const nm=n('Mantenimientos'), nl=n('Limpiezas'), no=n('Otros trabajos'), nc=n('Clientes');
+      const blob=workbook(hojas), fname='CleanPools-datos-'+TODAY_KEY+'.xlsx';
+      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=fname; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },60000);
+      st.innerHTML=aviso+((nm+nl+no)?'✅ Listo ('+Math.round(blob.size/1024)+' KB): <b>'+nm+'</b> mantenimientos · <b>'+nl+'</b> limpiezas · <b>'+no+'</b> otros · <b>'+nc+'</b> clientes.':'⚠ No hay trabajos entre esas fechas'+(nube===0?' (la nube tampoco tiene)':'')+'. Probá con otro período. El archivo trae '+nc+' clientes.');
+      toast('📊 Excel generado');
+      try{ const f=new File([blob],fname,{type:blob.type}); if(navigator.canShare&&navigator.canShare({files:[f]})&&!sh.querySelector('#xl-sh')){ const b2=document.createElement('button'); b2.className='cpx-btn g'; b2.id='xl-sh'; b2.style.cssText='width:100%;margin-top:8px'; b2.textContent='📤 Compartir / guardar en…'; b2.onclick=()=>navigator.share({files:[f],title:'Clean Pools'}).catch(()=>{}); st.insertAdjacentElement('afterend',b2); } }catch(_){}
     }catch(e){ console.warn('[excel]',e); st.textContent='⚠ No se pudo generar: '+(e.message||e); }
     btn.disabled=false;
   };
