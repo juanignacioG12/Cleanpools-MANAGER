@@ -2575,7 +2575,7 @@ function showClientHistory(clientId){
         <div class="hist-info">
           <div class="hist-date">${dateStr} ${v.time?'· '+v.time:''}</div>
           <div class="hist-svc">${cpJobSvc(v,cl)} · <span style="color:${v.status==='done'?'var(--green)':'var(--text3)'}">${stLabel}</span></div>
-          ${(()=>{ const _m=!isLimpJob(v,cl)&&v.tipo!=='puntual'; return (!_m&&(v.acidoLitros!=null||v.duracionMin!=null)||v.dificultad); })()?'<div class="hist-notes">🧪 '+[(!isLimpJob(v,cl)&&v.tipo!=='puntual')?'':(v.acidoLitros!=null?v.acidoLitros+' L':''),(!isLimpJob(v,cl)&&v.tipo!=='puntual')?'':(v.duracionMin!=null?'⏱ '+fmtHs(v.duracionMin):''),v.dificultad?(DIF_ICON[v.dificultad]||'')+' '+(DIF_LABEL[v.dificultad]||v.dificultad):''].filter(Boolean).join(' · ')+'</div>':''}
+          ${(()=>{ const _m=!isLimpJob(v,cl)&&v.tipo!=='puntual'; return (!_m&&(v.acidoLitros!=null||v.duracionMin!=null||v.dificultad)); })()?'<div class="hist-notes">🧪 '+[(!isLimpJob(v,cl)&&v.tipo!=='puntual')?'':(v.acidoLitros!=null?v.acidoLitros+' L':''),(!isLimpJob(v,cl)&&v.tipo!=='puntual')?'':(v.duracionMin!=null?'⏱ '+fmtHs(v.duracionMin):''),(v.dificultad&&(isLimpJob(v,cl)||v.tipo==='puntual'))?(DIF_ICON[v.dificultad]||'')+' '+(DIF_LABEL[v.dificultad]||v.dificultad):''].filter(Boolean).join(' · ')+'</div>':''}
           ${v.notes?'<div class="hist-notes">📝 '+v.notes+'</div>':''}
         </div>
         <div class="cp-px" style="font-size:11px;font-weight:800;color:var(--c6);flex-shrink:0">
@@ -3932,7 +3932,12 @@ function dlEsMant(){
 }
 function dlMantMode(){
   const m=dlEsMant();
-  ['dl-f-acido','dl-f-tiempo'].forEach(id=>{ const x=document.getElementById(id); if(x) x.style.display=m?'none':''; });
+  ['dl-f-acido','dl-f-tiempo','dl-f-dif'].forEach(id=>{ const x=document.getElementById(id); if(x) x.style.display=m?'none':''; });
+  // mantenimiento: si no se carga nada, vale el dato fijo del cliente
+  try{ const e=asCtx&&(schedule[asCtx.dateKey]||[])[asCtx.idx], c=e&&getClientById(e.clientId), mf=(m&&c&&c.plan&&c.plan.mantFijo)||{};
+    const mo=document.getElementById('dl-mo'), ga=document.getElementById('dl-gastos');
+    if(mo) mo.placeholder=(mf.mo!=null)?('Fijo de este cliente: $'+mf.mo):'Ej: 15000 (0 si lo hiciste vos sin sueldo)';
+    if(ga) ga.placeholder=(mf.gastos>0)?('Fijo de este cliente: $'+mf.gastos):'0'; }catch(_){}
 }
 function asEditDetalleLimpieza(){
   if(!asCtx)return;
@@ -3966,7 +3971,7 @@ function saveDetalleLimpieza(){
     const hs = tiempo!=='' ? parseFloat(String(tiempo).replace(',','.')) : NaN;
     e.duracionMin = isNaN(hs) ? null : Math.round(hs*60);
   }
-  e.dificultad = document.getElementById('dl-dificultad').value || null;
+  if(!dlEsMant()) e.dificultad = document.getElementById('dl-dificultad').value || null;
   // Valores y datos para el informe (un solo campo 'cierre' que viaja a Supabase).
   // Lo que no se carga queda en 0 (no se guarda).
   const num=id=>{ const v=document.getElementById(id).value; if(v==='') return null; const n=parseFloat(String(v).replace(',','.')); return isNaN(n)?null:n; };
@@ -5023,8 +5028,9 @@ function infRows(from,to){
       const ac=(e.acidoLitros!=null)?e.acidoLitros:null;
       const acidoCosto=(ac||0)*INF.acido;
       const moDef={limpieza:INF.moLimpieza,mant:INF.moMant,bomba:INF.moBomba,filtro:INF.moFiltro}[tipo]||0;
-      const mo=(ci.manoObra!=null)?ci.manoObra:moDef;
-      const gastos=(ci.gastos!=null?ci.gastos:ci.costoArena)||0; // costoArena = nombre viejo del mismo dato
+      const mf=(tipo==='mant'&&cl.plan&&cl.plan.mantFijo)||{};   // datos fijos de cada mantenimiento de este cliente
+      const mo=(ci.manoObra!=null)?ci.manoObra:(mf.mo!=null?mf.mo:moDef);
+      const gastos=((ci.gastos!=null?ci.gastos:ci.costoArena)!=null?(ci.gastos!=null?ci.gastos:ci.costoArena):(mf.gastos||0))||0; // costoArena = nombre viejo del mismo dato
       const costoProd=venta*INF.costoProd/100, iva=venta*INF.iva/100;
       const cobro=price+venta+extra, costo=acidoCosto+mo+gastos+costoProd+iva, margen=cobro-costo;
       const p=cl.pileta||{};
@@ -8609,7 +8615,7 @@ function exportToGoogleCalendar(dateKey){
       <div class="mlabel">Tiempo que tardó (horas)</div>
       <input class="minput" id="dl-tiempo" type="number" step="0.25" min="0" inputmode="decimal" placeholder="Ej: 1 o 2,5">
     </div>
-    <div class="mfield">
+    <div class="mfield" id="dl-f-dif">
       <div class="mlabel">Dificultad</div>
       <input type="hidden" id="dl-dificultad" value="">
       <div class="dif-pills" id="dl-dif-pills">
@@ -11421,15 +11427,17 @@ if(typeof _rf==='function') window.asRemoveRecurrenceFuture=function(){
 'use strict';
 const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Number(n).toLocaleString('es-AR',{maximumFractionDigits:2});
-let PQ={};   // consumo propio del cliente que se está editando (id de insumo → cantidad)
+let PQ={}, MF={};   // MF = datos fijos de cada mantenimiento del cliente (mano de obra y gastos por visita)   // consumo propio del cliente que se está editando (id de insumo → cantidad)
 const _fill=window.cpPlanFill, _read=window.cpPlanRead;
 window.cpPlanFill=function(c){
   const r=_fill.apply(this,arguments);
   try{
-    PQ=Object.assign({},(c&&c.plan&&c.plan.plusQuim)||{});
+    PQ=Object.assign({},(c&&c.plan&&c.plan.plusQuim)||{}); MF=Object.assign({},(c&&c.plan&&c.plan.mantFijo)||{});
     const chk=document.getElementById('nc-plan-plus'); if(!chk) return r;
     let b=document.getElementById('cpx-pq-btn');
     if(!b){ b=document.createElement('button'); b.type='button'; b.id='cpx-pq-btn'; b.className='cpx-btn g'; b.style.cssText='margin:6px 0;padding:7px 12px;font-size:12px;display:block'; b.onclick=abrir; chk.closest('label').insertAdjacentElement('afterend',b); }
+    let m=document.getElementById('cpx-mf-btn');
+    if(!m){ m=document.createElement('button'); m.type='button'; m.id='cpx-mf-btn'; m.className='cpx-btn g'; m.style.cssText='margin:6px 0;padding:7px 12px;font-size:12px;display:block'; m.onclick=abrirMF; b.insertAdjacentElement('afterend',m); }
     pintar();
     if(!chk.__pq){ chk.__pq=1; chk.addEventListener('change',pintar); }
   }catch(e){ console.warn('[plus químicos]',e); }
@@ -11438,10 +11446,18 @@ window.cpPlanFill=function(c){
 window.cpPlanRead=function(prev){
   const out=_read.apply(this,arguments);
   const keys=Object.keys(PQ).filter(k=>PQ[k]!=null);
+  { const mk={}; if(MF.mo!=null&&MF.mo!=='') mk.mo=MF.mo; if(MF.gastos>0) mk.gastos=MF.gastos; if(Object.keys(mk).length) out.mantFijo=mk; else delete out.mantFijo; }
   if(out.plus&&keys.length){ out.plusQuim={}; keys.forEach(k=>{ out.plusQuim[k]=PQ[k]; }); } else delete out.plusQuim;
   return out;
 };
-function pintar(){
+function pintarMF(){ const m=document.getElementById('cpx-mf-btn'); if(!m) return; const t=[]; if(MF.mo!=null&&MF.mo!=='') t.push('mano de obra $'+fmt(MF.mo)); if(MF.gastos>0) t.push('gastos $'+fmt(MF.gastos)); m.textContent='🔧 Datos fijos de cada mantenimiento'+(t.length?' · '+t.join(', '):' · sin cargar'); }
+function abrirMF(){
+  const sh=window.__cpxSheet('<h3>🔧 Datos fijos del mantenimiento</h3><div style="font-size:12px;opacity:.75;margin-bottom:8px">Se usan en <b>todos</b> los mantenimientos de este cliente, sin cargar nada cada semana. Si un día es distinto, lo cambiás en esa tarea.</div><label style="font-size:12px;font-weight:700">Mano de obra por visita ($)</label><input class="cpx-in" id="cpx-mf-mo" inputmode="numeric" placeholder="Vacío = tarifa general del informe" value="'+(MF.mo!=null&&MF.mo!==''?MF.mo:'')+'"><label style="font-size:12px;font-weight:700">Gastos por visita ($)</label><input class="cpx-in" id="cpx-mf-ga" inputmode="numeric" placeholder="0" value="'+(MF.gastos>0?MF.gastos:'')+'"><div style="font-size:11.5px;opacity:.7;margin:4px 0 8px">Tiempo: cada mantenimiento cuenta 30 min. El valor del servicio es el precio del cliente. Los químicos del Plus se configuran aparte.</div><div style="display:flex;gap:8px"><button class="cpx-btn g" id="cpx-mf0" style="flex:1">Quitar</button><button class="cpx-btn" id="cpx-mf1" style="flex:2">Listo</button></div>');
+  const n=v=>{ v=String(v||'').trim().replace(',','.'); if(v==='') return null; const x=Number(v); return x>=0?x:NaN; };
+  sh.querySelector('#cpx-mf0').onclick=()=>{ MF={}; pintarMF(); window.cpxCloseSheet(); };
+  sh.querySelector('#cpx-mf1').onclick=()=>{ const mo=n(sh.querySelector('#cpx-mf-mo').value), ga=n(sh.querySelector('#cpx-mf-ga').value); if(Number.isNaN(mo)||Number.isNaN(ga)){ toast('⚠ Revisá los números'); return; } MF={}; if(mo!=null) MF.mo=mo; if(ga>0) MF.gastos=ga; pintarMF(); window.cpxCloseSheet(); toast('🔧 Guardalo con el botón de guardar del cliente'); };
+}
+function pintar(){ pintarMF();
   const b=document.getElementById('cpx-pq-btn'), chk=document.getElementById('nc-plan-plus'); if(!b||!chk) return;
   b.style.display=chk.checked?'block':'none';
   const n=Object.keys(PQ).length;
