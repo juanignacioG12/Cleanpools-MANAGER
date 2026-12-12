@@ -11452,7 +11452,7 @@ window.cpPlanRead=function(prev){
   const out=_read.apply(this,arguments);
   const keys=Object.keys(PQ).filter(k=>PQ[k]!=null);
   { const mk={}; if(MF.vecino) mk.vecino=true; if(MF.mo!=null&&MF.mo!=='') mk.mo=MF.mo; if(MF.gastos>0) mk.gastos=MF.gastos; if(Object.keys(mk).length) out.mantFijo=mk; else delete out.mantFijo; }
-  if(out.plus&&keys.length){ out.plusQuim={}; keys.forEach(k=>{ out.plusQuim[k]=PQ[k]; }); } else delete out.plusQuim;
+  if(keys.length){ out.plusQuim={}; keys.forEach(k=>{ out.plusQuim[k]=PQ[k]; }); } else delete out.plusQuim;
   return out;
 };
 function pintarMF(){ const m=document.getElementById('cpx-mf-btn'); if(!m) return; const t=[]; if(MF.mo!=null&&MF.mo!=='') t.push('mano de obra $'+fmt(MF.mo)); if(MF.gastos>0) t.push('gastos $'+fmt(MF.gastos)); if(MF.vecino) t.unshift('🏘 vecino'); m.textContent='🔧 Datos fijos de cada mantenimiento'+(t.length?' · '+t.join(', '):' · sin cargar'); }
