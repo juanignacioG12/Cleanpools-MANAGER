@@ -4047,11 +4047,14 @@ function asReschedule(){
   closeModal('actions');
   openModal('resched');
 }
+// Días reservados (los carga y pinta mejoras15): no se puede agendar ni mover tareas ahí
+function cpDiaRes(k){ return !!(window.cpxDiasRes&&window.cpxDiasRes[k]!==undefined); }
 function saveResched(){
   if(!asCtx)return;
   const newDate=document.getElementById('rs-date').value;
   const newTime=document.getElementById('rs-time').value;
   if(!newDate){toast('⚠ Elegí una fecha');return;}
+  if(cpDiaRes(newDate)&&newDate!==asCtx.dateKey){ toast('🔒 Ese día está reservado: no se pueden agendar tareas'); return; }
   const oldDate=asCtx.dateKey;
   const [e]=schedule[oldDate].splice(asCtx.idx,1);
   e.time=newTime;
@@ -4109,6 +4112,7 @@ function cpSwapPreview(){
 async function cpSwapDo(){
   const a=document.getElementById('sw-a').value, b=document.getElementById('sw-b').value;
   if(!a||!b||a===b){ toast('⚠ Elegí dos días distintos'); return; }
+  if(cpDiaRes(a)||cpDiaRes(b)){ toast('🔒 Uno de esos días está reservado: no se pueden mover tareas ahí'); return; }
   const ja=cpSwapMovable(a), jb=cpSwapMovable(b);
   if(!ja.length&&!jb.length){ toast('Ninguno de los dos días tiene visitas para mover'); return; }
   const moves=[]; // {e, to}
@@ -4583,6 +4587,11 @@ function saveWork(){
     if(g){ assignUserIds = g.members||[]; assignLabel = '🏷 '+g.nombre; }
   }
 
+  { const bl=dates.filter(cpDiaRes);
+    if(bl.length){
+      if(bl.length===dates.length){ toast('🔒 '+(bl.length>1?'Esos días están reservados':'Ese día está reservado')+': no se pueden agendar tareas'); return; }
+      dates=dates.filter(d=>!cpDiaRes(d)); toast('🔒 Se salteó '+bl.length+' día(s) reservado(s)');
+    } }
   dates.sort();
   // Venta de artículos, trabajo extra y gastos: lo que no se carga queda en 0.
   // Si la tarea se crea para varias fechas, se cargan solo en la primera
@@ -10798,6 +10807,7 @@ async function restoreTask(it){
   }catch(err){ console.warn('[papelera] restaurar',err); toast('↩ Restaurada acá; se sube a la nube cuando haya conexión'); }
   save(load().filter(x=>x.id!==it.id)); repaint(); return true;
 }
+window.cpxTrashStash=stash; window.cpxTrashRestore=restoreTask;
 // ── deshacer: tarea suelta
 const _rm=window.asRemoveFromDay;
 if(typeof _rm==='function') window.asRemoveFromDay=function(){
@@ -11486,6 +11496,142 @@ async function abrir(){
   sh.querySelector('#cpx-pq0').onclick=()=>{ PQ={}; pintar(); window.cpxCloseSheet(); toast('Vuelve a usar los valores generales'); };
   sh.querySelector('#cpx-pq1').onclick=()=>{ PQ={}; rows.forEach(s=>{ if(val[s.id]!==(base(s))) PQ[s.id]=val[s.id]; }); pintar(); window.cpxCloseSheet(); toast('🧪 Guardalo con el botón de guardar del cliente'); };
 }
+})();
+
+</script>
+<script id="mejoras15">
+/* ═══ Días: 🧹 limpiar todas las tareas del día (con deshacer) y 🔒 reservar / liberar un día (no se puede agendar ahí) ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const can=()=>{ try{ return canCreateTasks(); }catch(e){ return false; } };
+const KC='cpx_dres_v1';
+// ── días reservados: se guardan en la nube (todos los celulares los ven) y quedan copia local
+window.cpxDiasRes={}; try{ window.cpxDiasRes=JSON.parse(localStorage.getItem(KC)||'{}')||{}; }catch(e){}
+const saveLocal=()=>{ try{ localStorage.setItem(KC,JSON.stringify(window.cpxDiasRes)); }catch(e){} };
+const dk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+let _last='';
+async function cargar(){
+  if(typeof sb==='undefined'||!navigator.onLine||!window.currentUser) return;
+  try{
+    const d0=new Date(); d0.setDate(d0.getDate()-40);
+    const {data,error}=await sb.from('dias_reservados').select('fecha,nota').gte('fecha',dk(d0));
+    if(error) throw error;
+    const m={}; (data||[]).forEach(r=>{ m[r.fecha]=r.nota||''; });
+    const j=JSON.stringify(m); if(j===_last) return; _last=j;
+    window.cpxDiasRes=m; saveLocal(); repaint();
+  }catch(e){ /* sin conexión o tabla no disponible: se queda con la copia local */ }
+}
+setInterval(cargar,45000); setTimeout(cargar,2500); window.addEventListener('online',cargar);
+function repaint(){ try{ renderCalendarPaint(); }catch(e){} }
+
+// ── pintar el calendario: día reservado en violeta con candado
+const st=document.createElement('style');
+st.textContent=`.cal-day.cpx-res{background:repeating-linear-gradient(135deg,rgba(130,80,200,.30) 0 6px,rgba(130,80,200,.14) 6px 12px)!important;color:#d9c2ff!important;box-shadow:inset 0 0 0 1.5px rgba(160,110,230,.7)}
+.cal-day.cpx-res::after{content:'🔒';position:absolute;top:1px;right:2px;font-size:9px}
+.cal-day{position:relative}
+.cpx-dt{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.cpx-dt button{flex:1;min-width:140px;padding:9px 10px;border-radius:10px;border:1px solid var(--border,#ffffff2a);background:rgba(255,255,255,.07);color:var(--text,#fff);font-size:12px;font-weight:700}
+.cpx-dt .res{border-color:rgba(160,110,230,.7);color:#d9c2ff}
+.cpx-dt .bad{border-color:rgba(224,70,60,.55);color:#ff7b6e}
+.cpx-ban{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:12px;background:repeating-linear-gradient(135deg,rgba(130,80,200,.26) 0 8px,rgba(130,80,200,.12) 8px 16px);border:1px solid rgba(160,110,230,.7);color:#e4d3ff;font-size:12.5px;font-weight:700}
+html[data-theme="light"] .cal-day.cpx-res{color:#4b2a85!important}
+html[data-theme="light"] .cpx-dt button{background:#fff;color:#0b2a4a;border-color:rgba(10,60,110,.25)}
+html[data-theme="light"] .cpx-dt .res{color:#5b34a0;border-color:#8a5cc8}
+html[data-theme="light"] .cpx-dt .bad{color:#c0392b}
+html[data-theme="light"] .cpx-ban{color:#4b2a85;border-color:#8a5cc8}`;
+document.head.appendChild(st);
+const _cp=window.renderCalendarPaint;
+window.renderCalendarPaint=function(){
+  const r=_cp.apply(this,arguments);
+  try{ ['cal-grid','dash-cal-grid'].forEach(id=>{ const g=document.getElementById(id); if(!g) return;
+    g.querySelectorAll('.cal-day[onclick]').forEach(c=>{ const m=/selectDay\('([\d-]+)'\)/.exec(c.getAttribute('onclick')||''); if(m&&window.cpxDiasRes[m[1]]!==undefined){ c.classList.add('cpx-res'); c.title='Día reservado'+(window.cpxDiasRes[m[1]]?': '+window.cpxDiasRes[m[1]]:''); } }); }); }catch(e){}
+  return r;
+};
+// ── barra de herramientas del día (arriba de la lista de tareas)
+const _ap=window.renderAgendaListPaint;
+window.renderAgendaListPaint=function(key){
+  const r=_ap.apply(this,arguments);
+  try{
+    if(!can()||!key) return r;
+    const res=window.cpxDiasRes[key]!==undefined, n=(schedule[key]||[]).length;
+    const html='<div class="cpx-dt">'+(res?'<div class="cpx-ban">🔒 Día reservado'+(window.cpxDiasRes[key]?' · '+E(window.cpxDiasRes[key]):'')+' — no se pueden agendar tareas</div>':'')
+      +'<button class="res" onclick="cpxDayRes(\''+key+'\')">'+(res?'🔓 Liberar día':'🔒 Reservar día')+'</button>'
+      +(n?'<button class="bad" onclick="cpxDayClean(\''+key+'\')">🧹 Limpiar tareas del día ('+n+')</button>':'')+'</div>';
+    ['agenda-list','dash-agenda-list'].forEach(id=>{ const el=document.getElementById(id); if(el) el.insertAdjacentHTML('afterbegin',html); });
+  }catch(e){}
+  return r;
+};
+window.cpxDayRes=function(key){
+  if(!can()){ toast('⚠ Tu usuario no puede cambiar la agenda'); return; }
+  const es=window.cpxDiasRes[key]!==undefined, n=(schedule[key]||[]).length;
+  const sh=window.__cpxSheet(es
+    ?'<h3>🔓 Liberar día</h3><div style="font-size:13px;margin:6px 0 12px">'+E(fmtAgendaDate(key))+' vuelve a quedar libre para agendar tareas.</div><div style="display:flex;gap:8px"><button class="cpx-btn g" id="r0" style="flex:1">Cancelar</button><button class="cpx-btn" id="r1" style="flex:2">Liberar</button></div>'
+    :'<h3>🔒 Reservar día</h3><div style="font-size:13px;margin:6px 0 8px">'+E(fmtAgendaDate(key))+' se pinta de otro color y <b>no se podrán agendar ni mover tareas ahí</b>.'+(n?'<br><span style="color:#f0a020">Ya tiene '+n+' tarea(s): quedan donde están, pero no se podrán sumar más.</span>':'')+'</div><input class="cpx-in" id="rn" maxlength="60" placeholder="Motivo (opcional): feriado, viaje, turno…"><div style="display:flex;gap:8px;margin-top:10px"><button class="cpx-btn g" id="r0" style="flex:1">Cancelar</button><button class="cpx-btn" id="r1" style="flex:2">Reservar</button></div>');
+  sh.querySelector('#r0').onclick=()=>window.cpxCloseSheet();
+  sh.querySelector('#r1').onclick=async()=>{
+    const nota=es?'':(sh.querySelector('#rn').value||'').trim().slice(0,60);
+    try{
+      const r=es?await sb.from('dias_reservados').delete().eq('fecha',key):await sb.from('dias_reservados').upsert({fecha:key,nota:nota||null});
+      if(r.error) throw r.error;
+    }catch(e){ toast('⚠ No se pudo guardar: '+(e.message||e)); return; }
+    if(es) delete window.cpxDiasRes[key]; else window.cpxDiasRes[key]=nota;
+    saveLocal(); _last=JSON.stringify(window.cpxDiasRes); window.cpxCloseSheet(); toast(es?'🔓 Día liberado':'🔒 Día reservado');
+    try{ renderCalendar(); renderAgendaListPaint(key); }catch(_){}
+  };
+};
+// ── limpiar todas las tareas de un día
+window.cpxDayClean=function(key){
+  if(!can()){ toast('⚠ Tu usuario no puede cambiar la agenda'); return; }
+  const all=schedule[key]||[], hechas=all.filter(e=>e.status==='done').length, pend=all.length-hechas;
+  if(!all.length){ toast('Ese día no tiene tareas'); return; }
+  const sh=window.__cpxSheet('<h3>🧹 Limpiar tareas del día</h3><div style="font-size:13px;margin:6px 0 10px">'+E(fmtAgendaDate(key))+': <b>'+pend+' pendiente(s)</b>'+(hechas?' y <b>'+hechas+' completada(s)</b>':'')+'.<br><span style="opacity:.75">Las series repetidas no se tocan: solo se quita lo de este día. Podés deshacerlo desde el aviso o desde 🗑 Papelera.</span></div>'
+    +(pend?'<button class="cpx-btn" id="c1" style="width:100%;margin-bottom:8px">🧹 Quitar las '+pend+' pendientes</button>':'')
+    +(hechas?'<button class="cpx-btn g" id="c2" style="width:100%;margin-bottom:8px;color:#ff7b6e">Quitar TODAS (incluye '+hechas+' completadas)</button>':'')
+    +'<button class="cpx-btn g" id="c0" style="width:100%">Cancelar</button>');
+  sh.querySelector('#c0').onclick=()=>window.cpxCloseSheet();
+  const go=incl=>()=>{ window.cpxCloseSheet(); limpiar(key,incl); };
+  const b1=sh.querySelector('#c1'); if(b1) b1.onclick=go(false);
+  const b2=sh.querySelector('#c2'); if(b2) b2.onclick=()=>{ if(confirm('¿Quitar también las '+hechas+' tareas ya completadas de ese día? Se devuelven los químicos al stock.')) go(true)(); };
+};
+async function limpiar(key,incluirHechas){
+  const arr=schedule[key]||[];
+  const items=arr.filter(e=>incluirHechas||e.status!=='done');
+  if(!items.length){ toast('No había nada para quitar'); return; }
+  const stashed=[], ids=[];
+  items.forEach(e=>{
+    try{ stashed.push(window.cpxTrashStash(key,e)); }catch(_){}
+    if(e.supabase_id){ ids.push(e.supabase_id); _borrandoAhora.add(e.supabase_id); }
+    else if(e._lid) _pendingDeleteLid.add(e._lid);
+  });
+  const dev=[]; items.forEach(e=>{ if(e.status==='done'&&e.cierre&&e.cierre.qdesc) (e.cierre.quimicos||[]).forEach(x=>dev.push(x)); });
+  schedule[key]=arr.filter(e=>!items.includes(e));
+  // lo que dependía de esas tareas en el día: orden manual, "juntos" y registro de mudanzas
+  try{ if(!schedule[key].length||true){ if(typeof manualOrders!=='undefined'&&manualOrders[key]){ delete manualOrders[key]; saveManualOrders(); } } }catch(_){}
+  try{ if(typeof routeJuntos!=='undefined'&&routeJuntos[key]){ delete routeJuntos[key]; saveRouteJuntos(); } }catch(_){}
+  try{ const mv=JSON.parse(localStorage.getItem('cpx_moved_v1')||'{}'); let ch=false; ids.forEach(i=>{ if(mv[i]){ delete mv[i]; ch=true; } }); if(ch) localStorage.setItem('cpx_moved_v1',JSON.stringify(mv)); }catch(_){}
+  dbSave();
+  try{ renderCalendar(); renderToday(); renderRoute(); renderAgendaListPaint(key); }catch(_){}
+  cpSnack('🧹 '+items.length+' tarea(s) quitadas','Deshacer',async()=>{
+    let n=0; for(const it of stashed){ try{ if(await window.cpxTrashRestore(it)) n++; }catch(_){} }
+    for(const x of dev){ try{ await sb.rpc('stock_mover',{p_id:x.i,p_delta:-x.q}); }catch(_){} }
+    toast('↩ '+n+' tarea(s) restauradas');
+  });
+  // en la nube, de a tandas
+  try{
+    for(let i=0;i<ids.length;i+=100){ const t=ids.slice(i,i+100);
+      await sb.from('asignaciones').delete().in('trabajo_id',t);
+      const {error}=await sb.from('trabajos').delete().in('id',t); if(error) throw error; }
+    for(const x of dev){ try{ await sb.rpc('stock_mover',{p_id:x.i,p_delta:+x.q}); }catch(_){} }
+  }catch(err){ console.warn('[limpiar día]',err); toast('⚠ Se quitaron acá, pero no se pudo borrar todo en la nube: '+(err&&err.message||err)); }
+  finally{ setTimeout(()=>ids.forEach(i=>_borrandoAhora.delete(i)),30000); }
+}
+// ── el organizador automático nunca agenda en días reservados
+const _aa=window.cpAaCommit;
+if(typeof _aa==='function') window.cpAaCommit=function(){
+  try{ let n=0; PROP.days.forEach(d=>{ if(d.on&&window.cpxDiasRes[d.key]!==undefined){ d.on=false; n++; } }); if(n) toast('🔒 '+n+' día(s) reservado(s) quedaron afuera'); }catch(_){}
+  return _aa.apply(this,arguments);
+};
 })();
 
 </script>
