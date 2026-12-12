@@ -11330,10 +11330,14 @@ async function alCompletar(e,dateKey){
   if(e.status!=='done'||(e.cierre&&e.cierre.qdesc)) return;
   const c=getClientById(e.clientId); if(!c) return;
   const rows=await stock(); if(!rows.length) return;       // sin insumos cargados no molesta
-  if(cpIsPlus(c)&&!isLimpJob(e,c)){
-    const pq=(c.plan&&c.plan.plusQuim)||{};   // consumo propio de este cliente (si lo tiene); si no, el general del stock
-    const list=rows.map(s=>({i:s.id,n:s.nombre,u:s.unidad,q:Number(pq[s.id]!=null?pq[s.id]:s.consumo_plus)||0})).filter(x=>x.q>0);
-    if(list.length){ await aplicar(e,dateKey,list); toast('★ Plus · descontado: '+list.map(x=>x.n+' '+fmt(x.q)+' '+x.u).join(', ')); return; }
+  // Mantenimientos: 100 % automático y silencioso (nunca se abre la hoja ni aparece cartel).
+  // Se descuenta lo fijo del cliente; si es Plus y no tiene valores propios, el consumo general del stock.
+  let mant=false; try{ mant=(infTipo(e,c)==='mant')&&e.tipo!=='puntual'; }catch(_){ mant=!isLimpJob(e,c); }
+  if(mant){
+    const plus=cpIsPlus(c), pq=(c.plan&&c.plan.plusQuim)||{};
+    const list=rows.map(s=>({i:s.id,n:s.nombre,u:s.unidad,q:Number(pq[s.id]!=null?pq[s.id]:(plus?s.consumo_plus:0))||0})).filter(x=>x.q>0);
+    if(list.length) await aplicar(e,dateKey,list);
+    return;
   }
   hoja(e,dateKey,rows,c);
 }
@@ -11461,25 +11465,26 @@ function abrirMF(){
 }
 function pintar(){ pintarMF();
   const b=document.getElementById('cpx-pq-btn'), chk=document.getElementById('nc-plan-plus'); if(!b||!chk) return;
-  b.style.display=chk.checked?'block':'none';
+  b.style.display='block';   // sirve para cualquier cliente: los mantenimientos descuentan lo fijo solos
   const n=Object.keys(PQ).length;
-  b.textContent='🧪 Químicos de cada visita Plus'+(n?' · personalizado ('+n+')':' · valores generales');
+  b.textContent='🧪 Químicos de cada mantenimiento'+(n?' · fijo ('+n+')':(chk.checked?' · valores generales del Plus':' · no descuenta'));
 }
 async function abrir(){
+  const plusOn=!!(document.getElementById('nc-plan-plus')||{}).checked, base=s=>plusOn?(Number(s.consumo_plus)||0):0;
   let rows=[];
   try{ const {data,error}=await sb.from('stock').select('*').eq('deleted',false).order('nombre'); if(error) throw error; rows=data||[]; }catch(e){ toast('⚠ No se pudo traer el stock (¿sin conexión?)'); return; }
   if(!rows.length){ toast('Primero cargá insumos en 📦 Stock'); return; }
-  const val={}; rows.forEach(s=>{ val[s.id]=PQ[s.id]!=null?Number(PQ[s.id]):Number(s.consumo_plus)||0; });
-  const sh=window.__cpxSheet('<h3>🧪 Químicos por visita Plus</h3><div style="font-size:12px;opacity:.75;margin-bottom:6px">Se descuentan solos al completar un mantenimiento Plus de este cliente. Lo que no cambies usa el valor general.</div><div id="cpx-pqb"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="cpx-btn g" id="cpx-pq0" style="flex:1">Volver a valores generales</button><button class="cpx-btn" id="cpx-pq1" style="flex:1">Listo</button></div>');
+  const val={}; rows.forEach(s=>{ val[s.id]=PQ[s.id]!=null?Number(PQ[s.id]):base(s); });
+  const sh=window.__cpxSheet('<h3>🧪 Químicos por mantenimiento</h3><div style="font-size:12px;opacity:.75;margin-bottom:6px">Se descuentan solos del stock, sin avisos, cada vez que completes un mantenimiento de este cliente. Si es Plus, lo que no cambies usa el valor general.</div><div id="cpx-pqb"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="cpx-btn g" id="cpx-pq0" style="flex:1">Volver a valores generales</button><button class="cpx-btn" id="cpx-pq1" style="flex:1">Listo</button></div>');
   const box=sh.querySelector('#cpx-pqb');
-  const draw=()=>{ box.innerHTML=rows.map((s,i)=>{ const own=PQ[s.id]!=null||val[s.id]!==(Number(s.consumo_plus)||0);
-    return `<div class="cpx-sr" style="display:flex;align-items:center;gap:8px"><div style="flex:1;min-width:0"><b>${E(s.nombre)}</b><small>General: ${fmt(s.consumo_plus||0)} ${E(s.unidad)}${own?' · <b>propio</b>':''}</small></div><button class="cpx-btn g" data-m="${i}" style="padding:6px 12px">−</button><span data-q="${i}" role="button" style="min-width:58px;text-align:center;font-weight:800;cursor:pointer">${fmt(val[s.id])} ${E(s.unidad)}</span><button class="cpx-btn g" data-p="${i}" style="padding:6px 12px">+</button></div>`; }).join('');
+  const draw=()=>{ box.innerHTML=rows.map((s,i)=>{ const own=PQ[s.id]!=null||val[s.id]!==(base(s));
+    return `<div class="cpx-sr" style="display:flex;align-items:center;gap:8px"><div style="flex:1;min-width:0"><b>${E(s.nombre)}</b><small>${plusOn?'General':'Normal'}: ${fmt(base(s))} ${E(s.unidad)}${own?' · <b>propio</b>':''}</small></div><button class="cpx-btn g" data-m="${i}" style="padding:6px 12px">−</button><span data-q="${i}" role="button" style="min-width:58px;text-align:center;font-weight:800;cursor:pointer">${fmt(val[s.id])} ${E(s.unidad)}</span><button class="cpx-btn g" data-p="${i}" style="padding:6px 12px">+</button></div>`; }).join('');
     box.querySelectorAll('[data-m]').forEach(x=>x.onclick=()=>{ const s=rows[+x.dataset.m]; val[s.id]=Math.max(0,Math.round((val[s.id]-0.5)*100)/100); draw(); });
     box.querySelectorAll('[data-p]').forEach(x=>x.onclick=()=>{ const s=rows[+x.dataset.p]; val[s.id]=Math.round((val[s.id]+0.5)*100)/100; draw(); });
     box.querySelectorAll('[data-q]').forEach(x=>x.onclick=()=>{ const s=rows[+x.dataset.q]; const v=prompt('Consumo de '+s.nombre+' en cada visita Plus ('+s.unidad+')',String(val[s.id])); if(v==null) return; const n=Number(String(v).replace(',','.')); if(n>=0){ val[s.id]=n; draw(); } }); };
   draw();
   sh.querySelector('#cpx-pq0').onclick=()=>{ PQ={}; pintar(); window.cpxCloseSheet(); toast('Vuelve a usar los valores generales'); };
-  sh.querySelector('#cpx-pq1').onclick=()=>{ PQ={}; rows.forEach(s=>{ if(val[s.id]!==(Number(s.consumo_plus)||0)) PQ[s.id]=val[s.id]; }); pintar(); window.cpxCloseSheet(); toast('🧪 Guardalo con el botón de guardar del cliente'); };
+  sh.querySelector('#cpx-pq1').onclick=()=>{ PQ={}; rows.forEach(s=>{ if(val[s.id]!==(base(s))) PQ[s.id]=val[s.id]; }); pintar(); window.cpxCloseSheet(); toast('🧪 Guardalo con el botón de guardar del cliente'); };
 }
 })();
 
