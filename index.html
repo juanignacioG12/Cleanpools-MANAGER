@@ -2526,13 +2526,14 @@ function showClientHistory(clientId){
     const partes=[];
     if(medidas.length) partes.push(medidas.join(' x ')+' m');
     if(p.material) partes.push(p.material+(p.pintada?' pintada':''));
-    if(partes.length) info.push('🏊 '+partes.join(' · '));
+    if(partes.length) info.push('🏊 '+(cpPiletasExtra(cl).length?'Pileta 1: ':'')+partes.join(' · '));
+    cpPiletasExtra(cl).forEach((x,i)=>{ const md=[x.largo,x.ancho,x.profundidad].filter(Boolean).join(' x '); info.push('🏊 '+(x.nombre||('Pileta '+(i+2)))+': '+(md?md+' m':'sin medidas')+' · '+x.material+(x.pintada&&x.material!=='Cemento pintado'?' pintada':'')); });
   }
   // Mantenimiento con químicos (Plus), calculado con las medidas de la pileta del cliente
   if(typeof calcPlusQuote==='function'){
-    const pl=cpPil(cl), L=Number(pl.largo), A=Number(pl.ancho), P=Number(pl.profundidad);
-    if(L>0 && A>0 && P>0){
-      const lit=Math.round(L*A*P*1000), q=calcPlusQuote(lit);
+    const pl=cpPil(cl), L=Number(pl.largo), A=Number(pl.ancho), P=Number(pl.profundidad), tot=cpPilTot(cl);
+    if(L>0 && A>0 && P>0 && tot.ok){
+      const lit=tot.lit, q=calcPlusQuote(lit);
       const f=n=>'$'+Math.round(n).toLocaleString('es-AR');
       info.push('🧪 Mant. con químicos: '+f(q.normal.total)+' normal · '+f(q.verano.total)+' verano /visita ('+lit.toLocaleString('es-AR')+' L)'+(q.normal.over?' · pileta grande, confirmar precio':''));
     } else {
@@ -2758,6 +2759,11 @@ function cpPil(c){
   if(p.material==='Cemento pintado') p.pintada=true;
   return p;
 }
+// Clientes con más de una pileta: la principal es c.pileta; las otras viven en c.plan.piletas (cada una con nombre, medidas y material)
+function cpPiletasExtra(c){ const a=c&&c.plan&&Array.isArray(c.plan.piletas)?c.plan.piletas:[]; return a.map(x=>{ const p=Object.assign({},x||{}); p.profundidad=(Number(p.profundidad)>0)?p.profundidad:CP_PROF_DEF; p.material=cpMatNombre(p.material); if(p.material==='Cemento pintado') p.pintada=true; return p; }); }
+function cpPilTot(c){ const all=[cpPil(c)].concat(cpPiletasExtra(c)); let m2=0,lit=0,n=0,ok=true;
+  all.forEach(p=>{ const L=+p.largo,A=+p.ancho,P=+p.profundidad; if(L>0&&A>0){ m2+=L*A; n++; if(P>0) lit+=L*A*P*1000; else ok=false; } else if(p!==all[0]) ok=false; });
+  return {n:all.length,m2:m2||null,lit:Math.round(lit),ok:ok&&n>0}; }
 const cpMatBase=p=>p.material==='Cemento pintado'?'Cemento':(p.material==='Fibra de vidrio'?'Fibra':p.material);
 // Datos que le faltan a un cliente (solo clientes vivos y no inactivos)
 function clientMissingFields(c){
@@ -5062,7 +5068,7 @@ function infRows(from,to){
       const costoProd=venta*INF.costoProd/100, iva=venta*INF.iva/100;
       const cobro=price+venta+extra, costo=acidoCosto+mo+gastos+costoProd+iva, margen=cobro-costo;
       const p=cpPil(cl);
-      const m2=(+p.largo>0&&+p.ancho>0)?(+p.largo)*(+p.ancho):null;
+      const m2=cpPilTot(cl).m2;   // suma de todas las piletas del cliente
       rows.push({k,idx,cl,e,tipo,vecino,price,venta,extra,cobro,ac,acidoCosto,mo,gastos,costoProd,iva,costo,margen,
         pct:cobro>0?margen/cobro*100:0,horas:(tipo==='mant'&&mDia[k])?mDia[k].min/mDia[k].n/60:((e.duracionMin!=null)?e.duracionMin/60:null),m2,mat:infMatLabel(p),matBase:cpMatBase(p),pintada:!!p.pintada});
     });
@@ -11761,7 +11767,7 @@ function build(from,to,names,stock){
       const emp=(e.asignaciones||[]).map(a=>names[a.user_id]||'').filter(Boolean).join(', ')||(e.assignLabel||'').replace(/^[^\wÁÉÍÓÚáéíóúñÑ]+/,'');
       const quim=(ci.quimicos||[]).map(x=>x.n+' '+x.q+' '+x.u).join(', ');
       const cob=done?((ci.cobrado||k<desde)?'Sí':'No'):'';
-      { const pi=(window.cpPil?cpPil(c):(c.pileta||{})), m2=(+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):'';
+      { const pi=(window.cpPil?cpPil(c):(c.pileta||{})), m2=(window.cpPilTot?(cpPilTot(c).m2||''):((+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):''));
         const hs=e.duracionMin!=null?e.duracionMin/60:(tipo==='mant'?0.5:'');
         const nom={mant:'Mantenimiento',limpieza:'Limpieza',bomba:'Arreglo de bomba',filtro:'Cambio de carga filtrante',otro:'Trabajo puntual'}[tipo]||'Trabajo';
         full.push([c.n,pi.material||'',pi.pintada?'Sí':(pi.material?'No':''),m2!==''?{v:m2,t:'n'}:'',nom,{v:serial(k),t:'d'},dowOf(k),e.time||'',c.zone||'',done?'Completado':(e.status==='now'?'En curso':'Pendiente'),(c.plan&&c.plan.plus)?'Sí':'',(c.plan&&c.plan.mantFijo&&c.plan.mantFijo.vecino)?'Sí':'',emp,{v:valor,t:'$'},cob,ci.cobradoFecha?{v:serial(ci.cobradoFecha),t:'d'}:'',e.acidoLitros!=null?{v:e.acidoLitros,t:'n'}:'',hs!==''?{v:hs,t:'n'}:'',e.dificultad?(DIF[e.dificultad]||e.dificultad):'',r?{v:r.mo,t:'$'}:'',r?{v:r.gastos,t:'$'}:'',r?{v:r.acidoCosto,t:'$'}:'',ci.trabajoExtra?{v:ci.trabajoExtra,t:'$'}:'',ci.ventaProductos?{v:ci.ventaProductos,t:'$'}:'',r?{v:r.margen,t:'$'}:'',r&&r.cobro>0?{v:r.pct,t:'n'}:'',quim,e.notes||'']); }
@@ -11783,7 +11789,7 @@ function build(from,to,names,stock){
   // clientes
   const cl=(clients||[]).filter(c=>!c.deleted).slice().sort((a,b)=>String(a.n).localeCompare(String(b.n),'es')).map(c=>{
     const p=c.plan||{}, pi=(window.cpPil?cpPil(c):(c.pileta||{})); let ori=''; try{ ori=cpOrigenOf(c); }catch(_){ ori=p.origen||''; }
-    const m2=(+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):'';
+    const m2=(window.cpPilTot?(cpPilTot(c).m2||''):((+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):''));
     return [c.n,ORI[ori]||ori||'',c.status||'',c.zone||'',c.address||'',c.phone||'',c.service||'',(c.servicios||[]).join(', '),p.freq?(FQ[p.freq]||p.freq):'',(p.dow===0||p.dow)?DOWN[p.dow]:'',(p.plus?'Sí':''),(p.mantFijo&&p.mantFijo.vecino?'Sí':''),{v:c.price||0,t:'$'},pi.material||'',pi.largo||'',pi.ancho||'',pi.profundidad||'',m2!==''?{v:m2,t:'n'}:'',pi.pintada?'Sí':'',(validCoord(c.lat,c.lng)?c.lat+', '+c.lng:''),(p.inicio&&p.inicio.limpieza&&p.inicio.limpieza.done)?(p.inicio.limpieza.fecha?{v:serial(p.inicio.limpieza.fecha),t:'d'}:'Sí'):'',(p.inicio&&p.inicio.filtro&&p.inicio.filtro.done)?(p.inicio.filtro.fecha?{v:serial(p.inicio.filtro.fecha),t:'d'}:'Sí'):'',c.notes||''];
   });
   const sCli={name:'Clientes',cols:['Cliente','Tipo','Estado','Zona','Dirección','Teléfono','Servicio','Servicios','Frecuencia','Día habitual','Plus','Vecino','Valor','Material pileta','Largo (m)','Ancho (m)','Prof. (m)','m²','Pintada','GPS','Limpieza de inicio','Cambio de filtro','Notas'],rows:cl,widths:[26,22,10,16,30,15,18,26,13,12,6,7,12,14,9,9,9,8,8,22,16,16,30]};
@@ -11889,6 +11895,52 @@ window.cpSetStatus=function(e,dateKey,status){
       if(t==='limpieza'||t==='filtro'){ const n=t==='limpieza'?'limpieza':'filtro'; const ini=Object.assign({},(c.plan&&c.plan.inicio)||{});
         if(n==='filtro'||!(ini.limpieza&&ini.limpieza.done)){ ini[n]={done:true,fecha:dateKey}; c.plan=Object.assign({},c.plan||{},{inicio:ini}); try{ dbSave(); }catch(_){} try{ saveClienteToSupabase(c); }catch(_){} } } } } }catch(_){}
   return r;
+};
+})();
+
+</script>
+<script id="mejoras18">
+/* ═══ Cliente con más de una pileta (complejos): piletas extra en plan.piletas ═══ */
+(function(){
+'use strict';
+const _fill=window.cpPlanFill, _read=window.cpPlanRead;
+let EX=[];   // piletas extra en edición
+const MATS=()=>(window.CP_MATERIALES||['Fibra de vidrio','Cemento pintado','Venecitas','Cerámico','Revestimiento']);
+const esc2=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+function ensureUI(){
+  if(document.getElementById('cpx-mp')) return;
+  const ref=document.getElementById('nc-pil-pintada'); if(!ref) return;
+  const host=ref.closest('.mfield'); if(!host) return;
+  const d=document.createElement('div'); d.className='mfield'; d.id='cpx-mp';
+  d.innerHTML='<label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" id="cpx-mp-on" style="margin:0;width:20px;height:20px">🏊 Tiene más de una pileta <span style="color:var(--text3);font-size:11px">(complejos)</span></label><div id="cpx-mp-list" style="display:none;margin-top:8px"></div>';
+  host.insertAdjacentElement('afterend',d);
+  document.getElementById('cpx-mp-on').addEventListener('change',e=>{ if(e.target.checked&&!EX.length) EX.push({nombre:'',largo:'',ancho:'',profundidad:'',material:'Fibra de vidrio'}); if(!e.target.checked) EX=[]; draw(); });
+}
+function sync(){ document.querySelectorAll('#cpx-mp-list .cpx-mp-it').forEach((el,i)=>{ if(!EX[i]) return; const g=k=>el.querySelector('[data-k="'+k+'"]'); EX[i]={nombre:g('nombre').value.trim(),largo:g('largo').value,ancho:g('ancho').value,profundidad:g('profundidad').value,material:g('material').value}; }); }
+function draw(){
+  const on=document.getElementById('cpx-mp-on'), box=document.getElementById('cpx-mp-list'); if(!on||!box) return;
+  on.checked=EX.length>0; box.style.display=EX.length?'block':'none';
+  box.innerHTML=EX.map((x,i)=>'<div class="cpx-mp-it" style="border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:8px">'
+    +'<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><input class="minput" data-k="nombre" placeholder="Pileta '+(i+2)+' (nombre opcional, ej. chica)" value="'+esc2(x.nombre)+'"><button type="button" class="cpx-btn g" data-del="'+i+'" style="width:auto;padding:6px 10px" aria-label="Quitar pileta">✕</button></div>'
+    +'<div style="display:flex;gap:6px"><input class="minput" data-k="largo" type="number" step="any" inputmode="decimal" placeholder="Largo" value="'+esc2(x.largo)+'"><input class="minput" data-k="ancho" type="number" step="any" inputmode="decimal" placeholder="Ancho" value="'+esc2(x.ancho)+'"><input class="minput" data-k="profundidad" type="number" step="any" inputmode="decimal" placeholder="Prof. (1,5)" value="'+esc2(x.profundidad)+'"></div>'
+    +'<select class="minput" data-k="material" style="margin-top:6px">'+MATS().map(m=>'<option'+(m===x.material?' selected':'')+'>'+m+'</option>').join('')+'</select></div>').join('')
+    +'<button type="button" class="cpx-btn g" id="cpx-mp-add" style="width:100%">➕ Agregar otra pileta</button>';
+  box.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ sync(); EX.splice(+b.dataset.del,1); draw(); });
+  document.getElementById('cpx-mp-add').onclick=()=>{ sync(); EX.push({nombre:'',largo:'',ancho:'',profundidad:'',material:'Fibra de vidrio'}); draw(); };
+}
+try{ ensureUI(); }catch(e){}
+window.cpPlanFill=function(c){
+  const r=_fill.apply(this,arguments);
+  try{ ensureUI(); EX=((c&&c.plan&&c.plan.piletas)||[]).map(x=>Object.assign({},x)); draw(); }catch(e){}
+  return r;
+};
+window.cpPlanRead=function(prev){
+  const out=_read.apply(this,arguments);
+  try{ if(document.getElementById('cpx-mp')){ sync();
+      const num=v=>{ const n=parseFloat(String(v).replace(',','.')); return n>0?n:null; };
+      const list=EX.map(x=>({nombre:x.nombre||'',largo:num(x.largo),ancho:num(x.ancho),profundidad:num(x.profundidad)||(window.CP_PROF_DEF||1.5),material:x.material||'Fibra de vidrio',pintada:x.material==='Cemento pintado'})).filter(x=>x.largo||x.ancho||x.nombre);
+      if(list.length) out.piletas=list; else delete out.piletas; } }catch(e){}
+  return out;
 };
 })();
 
