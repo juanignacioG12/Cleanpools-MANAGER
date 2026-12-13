@@ -11912,8 +11912,11 @@ function ensureUI(){
   const ref=document.getElementById('nc-pil-pintada'); if(!ref) return;
   const host=ref.closest('.mfield'); if(!host) return;
   const d=document.createElement('div'); d.className='mfield'; d.id='cpx-mp';
-  d.innerHTML='<label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" id="cpx-mp-on" style="margin:0;width:20px;height:20px">🏊 Tiene más de una pileta <span style="color:var(--text3);font-size:11px">(complejos)</span></label><input class="minput" id="cpx-mp-n1" placeholder="Nombre de la pileta 1 (opcional, ej. grande)" style="display:none;margin-top:8px"><div id="cpx-mp-list" style="display:none;margin-top:8px"></div>';
+  d.innerHTML='<label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" id="cpx-mp-on" style="margin:0;width:20px;height:20px">🏊 Tiene más de una pileta <span style="color:var(--text3);font-size:11px">(complejos)</span></label><div id="cpx-mp-list" style="display:none;margin-top:8px"></div>';
   host.insertAdjacentElement('afterend',d);
+  const row=document.getElementById('nc-pil-largo').parentElement;   // el nombre va junto a las medidas de la pileta principal
+  const n1=document.createElement('input'); n1.className='minput'; n1.id='cpx-mp-n1'; n1.placeholder='Nombre de esta pileta (ej. grande)'; n1.style.cssText='display:none;margin-bottom:6px';
+  row.parentElement.insertBefore(n1,row);
   document.getElementById('cpx-mp-on').addEventListener('change',e=>{ if(e.target.checked&&!EX.length) EX.push({nombre:'',largo:'',ancho:'',profundidad:'',material:'Fibra de vidrio'}); if(!e.target.checked){ EX=[]; N1=''; } draw(); });
 }
 function sync(){ document.querySelectorAll('#cpx-mp-list .cpx-mp-it').forEach((el,i)=>{ if(!EX[i]) return; const g=k=>el.querySelector('[data-k="'+k+'"]'); EX[i]={nombre:g('nombre').value.trim(),largo:g('largo').value,ancho:g('ancho').value,profundidad:g('profundidad').value,material:g('material').value}; }); }
