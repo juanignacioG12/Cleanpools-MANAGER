@@ -2024,7 +2024,7 @@ let _editingClientSnapshot = null; // huella del cliente al abrir edición (dete
 const ZONE_CENTERS={
   Capital:[-31.5375,-68.5364],Rawson:[-31.6650,-68.5700],Pocito:[-31.6500,-68.4900],
   Rivadavia:[-31.6150,-68.6050],'Santa Lucía':[-31.5350,-68.4450],
-  Caucete:[-31.6600,-68.2450],'9 de Julio':[-31.4250,-68.4900]
+  Caucete:[-31.6600,-68.2450],'9 de Julio':[-31.4250,-68.4900],'Médano de Oro':[-31.7000,-68.4300]
 };
 function jitterCoord(zone,id){
   const base=ZONE_CENTERS[zone]||ZONE_CENTERS.Capital;
@@ -2126,7 +2126,7 @@ let habits=[
 
 // ── MAP ──
 let map,markers=[],routeLayer,mapInit=false;
-const ZC={Capital:'#7BBDE8',Rawson:'#4E8EA2',Pocito:'#6EA2B3',Rivadavia:'#49769F','Santa Lucía':'#BDD8E9',Caucete:'#F5A623','9 de Julio':'#F25C5C'};
+const ZC={Capital:'#7BBDE8',Rawson:'#4E8EA2',Pocito:'#6EA2B3',Rivadavia:'#49769F','Santa Lucía':'#BDD8E9',Caucete:'#F5A623','9 de Julio':'#F25C5C','Médano de Oro':'#9B7BD6'};
 function initMap(){
   if(mapInit)return;mapInit=true;
   map=L.map('map',{zoomControl:true,attributionControl:false}).setView([-31.62,-68.54],12);
@@ -2771,6 +2771,7 @@ function clientMissingFields(c){
   const addr = String(c.address||'').trim();
   const ubicado = validCoord(c.lat,c.lng) || !!String(c.googleMapsUrl||'').trim();   // ubicación marcada en el mapa = dirección resuelta
   if(!ubicado && (!addr || addr.toLowerCase()===String(c.zone||'').trim().toLowerCase())) m.push('dirección');
+  if(!String(c.zone||'').trim()) m.push('zona');
   if(!(c.servicios||[]).length) m.push('servicios');
   return m;
 }
@@ -5784,7 +5785,7 @@ function editClient(idParam){
   _editingClientSnapshot = JSON.stringify({n:c.n,zone:c.zone,service:c.service,price:c.price,phone:c.phone,address:c.address,notes:c.notes});
   document.getElementById('nc-nombre').value=c.n;
   document.getElementById('nc-tel').value=c.phone||'';
-  document.getElementById('nc-dir').value=c.address||'';
+  document.getElementById('nc-dir').value=(c.address&&c.address!==c.zone)?c.address:'';   // si guardaba la zona como dirección, queda vacío
   document.getElementById('nc-zona').value=c.zone;
   document.getElementById('nc-svc').value=c.service;
   document.getElementById('nc-precio').value=c.price;
@@ -5843,7 +5844,7 @@ async function saveCliente(){
   }
   if(window.cpFichaDerive) cpFichaDerive();   // servicio y 'servicios que usa' se derivan del recorrido
   const svc = document.getElementById('nc-svc').value;
-  const zona = document.getElementById('nc-zona').value || 'Capital';
+  const zona = document.getElementById('nc-zona').value || '';
   const precio = parseInt(document.getElementById('nc-precio').value)||20000;
   const tel = document.getElementById('nc-tel').value.trim();
   const dir = document.getElementById('nc-dir').value.trim();
@@ -5893,7 +5894,7 @@ async function saveCliente(){
         }).catch(()=>{});
     }
     _editingClientSnapshot = null;
-    c.n=nombre;c.zone=zona;c.service=svc;c.price=precio;c.phone=tel;c.address=dir||zona;c.notes=notas;
+    c.n=nombre;c.zone=zona;c.service=svc;c.price=precio;c.phone=tel;c.address=dir;c.notes=notas;
     c.servicios=servicios;c.pileta=pileta;
     if(window.cpPlanRead) c.plan=cpPlanRead(c.plan);
     c.av=nombre.split(' ').slice(0,2).map(w=>w[0]).join('').toUpperCase().slice(0,2);
@@ -5904,7 +5905,7 @@ async function saveCliente(){
     const id=nextClientId++;
     const coords = hasCoords ? [latVal,lngVal] : [null,null];
     clients.push({n:nombre,zone:zona,service:svc,price:precio,status:'activo',av,avc:AV[id%AV.length],
-      last:'hoy',lat:coords[0],lng:coords[1],id,phone:tel,address:dir||zona,notes:notas,deleted:false,
+      last:'hoy',lat:coords[0],lng:coords[1],id,phone:tel,address:dir,notes:notas,deleted:false,
       googleMapsUrl:hasCoords?mapsUrl:'',fechaCreacion:new Date().toISOString(),servicios,pileta,
       plan:(window.cpPlanRead?cpPlanRead(null):null)});
     if(!hasCoords) toast('✓ '+nombre+' agregado sin ubicación GPS — editá el cliente para agregarla');
@@ -8376,8 +8377,8 @@ function exportToGoogleCalendar(dateKey){
     <div class="mfield">
       <div class="mlabel">Zona</div>
       <select class="minput" id="nc-zona">
-        <option>Pocito</option><option>Rawson</option><option>Capital</option>
-        <option>Rivadavia</option><option>Santa Lucía</option><option>Caucete</option><option>9 de Julio</option>
+        <option value="">— Elegir zona —</option><option>Pocito</option><option>Rawson</option><option>Capital</option>
+        <option>Rivadavia</option><option>Santa Lucía</option><option>Caucete</option><option>9 de Julio</option><option>Médano de Oro</option>
       </select>
     </div>
     <div class="mfield" id="nc-reco-box" style="border:1px solid var(--border);border-radius:12px;padding:10px 12px">
@@ -9857,7 +9858,7 @@ window.cpPlanFreqChange=function(){
   const f=(document.getElementById('nc-plan-freq')||{}).value, pr=document.getElementById('nc-precio');
   if(pr&&FREQ_PRICE[f]!=null) pr.value=FREQ_PRICE[f];
 };
-const ZONES=['Capital','Rawson','Pocito','Rivadavia','Santa Lucía','Caucete','9 de Julio'];
+const ZONES=['Capital','Rawson','Pocito','Rivadavia','Santa Lucía','Caucete','9 de Julio','Médano de Oro'];
 const MT={tab:'box',zone:'',onlyNoDay:false,day:1};
 const hasGps=c=>validCoord(c.lat,c.lng);
 const inBox=c=>!c.deleted&&c.status==='activo'&&c.plan&&FREQ[c.plan.freq];
