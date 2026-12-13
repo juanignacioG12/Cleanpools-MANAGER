@@ -1754,7 +1754,7 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
         <div class="cc-grid" id="cc-box-m">
           <div><div class="mlabel">Largo (m)</div><input id="cc-l" class="minput" type="number" inputmode="decimal" min="0" step="0.1" placeholder="8" oninput="calcPlusUpdate()"></div>
           <div><div class="mlabel">Ancho (m)</div><input id="cc-a" class="minput" type="number" inputmode="decimal" min="0" step="0.1" placeholder="4" oninput="calcPlusUpdate()"></div>
-          <div><div class="mlabel">Profundidad (m)</div><input id="cc-p" class="minput" type="number" inputmode="decimal" min="0" step="0.1" oninput="calcPlusUpdate()"></div>
+          <div><div class="mlabel">Profundidad (m)</div><input id="cc-p" class="minput" type="number" inputmode="decimal" min="0" step="0.1" placeholder="1,5" oninput="calcPlusUpdate()"></div>
         </div>
       </div>
       <div id="cc-res" class="card cc-hero"></div>
@@ -2522,7 +2522,7 @@ function showClientHistory(clientId){
   if(cl.servicios && cl.servicios.length) info.push('✅ '+cl.servicios.join(', '));
   if(cl.price)    info.push('💰 $'+cl.price.toLocaleString('es-AR')+'/visita');
   if(cl.pileta){
-    const p=cl.pileta; const medidas=[p.largo,p.ancho,p.profundidad].filter(Boolean);
+    const p=cpPil(cl); const medidas=[p.largo,p.ancho,p.profundidad].filter(Boolean);
     const partes=[];
     if(medidas.length) partes.push(medidas.join(' x ')+' m');
     if(p.material) partes.push(p.material+(p.pintada?' pintada':''));
@@ -2530,7 +2530,7 @@ function showClientHistory(clientId){
   }
   // Mantenimiento con químicos (Plus), calculado con las medidas de la pileta del cliente
   if(typeof calcPlusQuote==='function'){
-    const pl=cl.pileta||{}, L=Number(pl.largo), A=Number(pl.ancho), P=Number(pl.profundidad);
+    const pl=cpPil(cl), L=Number(pl.largo), A=Number(pl.ancho), P=Number(pl.profundidad);
     if(L>0 && A>0 && P>0){
       const lit=Math.round(L*A*P*1000), q=calcPlusQuote(lit);
       const f=n=>'$'+Math.round(n).toLocaleString('es-AR');
@@ -2743,6 +2743,19 @@ function showClientsSinGPS(){
   filterClients();
   toast('📍 Mostrando solo clientes sin ubicación');
 }
+// ── Pileta: valores predeterminados cuando no se cargan (profundidad 1,5 m, fibra de vidrio) ──
+const CP_PROF_DEF=1.5, CP_MAT_DEF='Fibra de vidrio';
+const CP_MATERIALES=['Fibra de vidrio','Cemento pintado','Venecitas','Cerámico','Revestimiento'];
+function cpMatNombre(m){ m=String(m||'').trim(); if(!m) return CP_MAT_DEF; if(/^fibra$/i.test(m)) return 'Fibra de vidrio'; return m; }
+// pileta del cliente con los valores predeterminados aplicados (no modifica al cliente)
+function cpPil(c){
+  const p=Object.assign({},(c&&c.pileta)||{});
+  p.profundidad=(Number(p.profundidad)>0)?p.profundidad:CP_PROF_DEF;
+  p.material=cpMatNombre(p.material);
+  if(p.material==='Cemento pintado') p.pintada=true;
+  return p;
+}
+const cpMatBase=p=>p.material==='Cemento pintado'?'Cemento':(p.material==='Fibra de vidrio'?'Fibra':p.material);
 // Datos que le faltan a un cliente (solo clientes vivos y no inactivos)
 function clientMissingFields(c){
   if(!c || c.deleted || c.status==='inactivo' || c.status==='bloqueado') return [];
@@ -2751,8 +2764,6 @@ function clientMissingFields(c){
   const p = c.pileta;
   const num = v => v!==undefined && v!==null && v!=='' && Number(v)>0;
   if(!p || !num(p.largo) || !num(p.ancho)) m.push('medidas');
-  if(!p || !num(p.profundidad)) m.push('profundidad');
-  if(!p || !String(p.material||'').trim()) m.push('material');
   if(!String(c.phone||'').trim()) m.push('teléfono');
   const addr = String(c.address||'').trim();
   if(!addr || addr.toLowerCase()===String(c.zone||'').trim().toLowerCase()) m.push('dirección');
@@ -4978,7 +4989,7 @@ let INF=Object.assign({},INF_DEF);
 try{ const s=JSON.parse(localStorage.getItem('cp_informe_cfg_v1')||'null'); if(s) INF=Object.assign({},INF_DEF,s); }catch(e){}
 const INF_TIPOS={limpieza:'Limpieza profunda / total',mant:'Mantenimiento',bomba:'Arreglo de bomba',filtro:'Cambio de carga filtrante'};
 const INF_CORTO={limpieza:'Limp. prof.',mant:'Mantenim.',bomba:'Bomba',filtro:'Filtro'};
-const INF_PINT={Fibra:'pintada',Cerámico:'pintado',Cemento:'pintado',Venecitas:'pintadas',Hormigón:'pintado',Liner:'pintado',Otro:'pintado'};
+const INF_PINT={'Fibra de vidrio':'pintada','Revestimiento':'desgastado',Fibra:'pintada',Cerámico:'pintado',Cemento:'pintado',Venecitas:'pintadas',Hormigón:'pintado',Liner:'pintado',Otro:'pintado'};
 const INF_CFG_CAMPOS=[['acido','Ácido por litro ($)'],['moLimpieza','Mano de obra limpieza ($)'],['moMant','Mano de obra mantenimiento ($)'],['moVecino','Mano de obra mant. vecino ($)'],['moBomba','Mano de obra bomba ($)'],['moFiltro','Mano de obra cambio de arena ($)'],['margen','Margen objetivo (%)'],['costoProd','Costo de productos (% de la venta)'],['iva','IVA productos (% de la venta)']];
 let INF_FROM='', INF_TO='';
 
@@ -5022,7 +5033,7 @@ function infTipo(e,cl){
 }
 function infMatLabel(p){
   if(!p||!p.material) return null;
-  return p.material+(p.pintada?' '+(INF_PINT[p.material]||'pintado'):'');
+  return p.material+(p.pintada&&p.material!=='Cemento pintado'?' '+(INF_PINT[p.material]||'pintado'):'');
 }
 function infRows(from,to){
   const rows=[];
@@ -5043,10 +5054,10 @@ function infRows(from,to){
       const gastos=((ci.gastos!=null?ci.gastos:ci.costoArena)!=null?(ci.gastos!=null?ci.gastos:ci.costoArena):(mf.gastos||0))||0; // costoArena = nombre viejo del mismo dato
       const costoProd=venta*INF.costoProd/100, iva=venta*INF.iva/100;
       const cobro=price+venta+extra, costo=acidoCosto+mo+gastos+costoProd+iva, margen=cobro-costo;
-      const p=cl.pileta||{};
+      const p=cpPil(cl);
       const m2=(+p.largo>0&&+p.ancho>0)?(+p.largo)*(+p.ancho):null;
       rows.push({k,idx,cl,e,tipo,vecino,price,venta,extra,cobro,ac,acidoCosto,mo,gastos,costoProd,iva,costo,margen,
-        pct:cobro>0?margen/cobro*100:0,horas:(tipo==='mant'&&mDia[k])?mDia[k].min/mDia[k].n/60:((e.duracionMin!=null)?e.duracionMin/60:null),m2,mat:infMatLabel(p),matBase:p.material||null,pintada:!!p.pintada});
+        pct:cobro>0?margen/cobro*100:0,horas:(tipo==='mant'&&mDia[k])?mDia[k].min/mDia[k].n/60:((e.duracionMin!=null)?e.duracionMin/60:null),m2,mat:infMatLabel(p),matBase:cpMatBase(p),pintada:!!p.pintada});
     });
   });
   return rows;
@@ -5740,7 +5751,7 @@ function resetClienteForm(){
   document.getElementById('nc-pil-largo').value='';
   document.getElementById('nc-pil-ancho').value='';
   document.getElementById('nc-pil-prof').value='';
-  document.getElementById('nc-pil-material').value='';
+  document.getElementById('nc-pil-material').value=CP_MAT_DEF;
   document.getElementById('nc-pil-pintada').checked=false;
   document.getElementById('mtitle-cliente').textContent='Nuevo Cliente';
   document.getElementById('nc-delete-wrap').style.display='none';
@@ -5779,7 +5790,9 @@ function editClient(idParam){
   document.getElementById('nc-pil-largo').value = c.pileta?.largo ?? '';
   document.getElementById('nc-pil-ancho').value = c.pileta?.ancho ?? '';
   document.getElementById('nc-pil-prof').value = c.pileta?.profundidad ?? '';
-  document.getElementById('nc-pil-material').value = c.pileta?.material ?? '';
+  { const sel=document.getElementById('nc-pil-material'), mv=cpMatNombre(c.pileta?.material);
+    if(![...sel.options].some(o=>o.value===mv||o.text===mv)){ const o=document.createElement('option'); o.textContent=mv; sel.appendChild(o); }   // material viejo (Cemento, Liner…): se conserva
+    sel.value=mv; }
   document.getElementById('nc-pil-pintada').checked = !!c.pileta?.pintada;
   document.getElementById('mtitle-cliente').textContent='Editar Cliente';
   document.getElementById('nc-delete-wrap').style.display='block';
@@ -5835,10 +5848,10 @@ async function saveCliente(){
   if(document.getElementById('nc-svc-reparacion').checked) servicios.push('Reparación');
   const pilLargo = parseFloat(document.getElementById('nc-pil-largo').value.replace(',','.'))||null;
   const pilAncho = parseFloat(document.getElementById('nc-pil-ancho').value.replace(',','.'))||null;
-  const pilProf = parseFloat(document.getElementById('nc-pil-prof').value.replace(',','.'))||null;
-  const pilMaterial = document.getElementById('nc-pil-material').value||'';
+  const pilProf = parseFloat(document.getElementById('nc-pil-prof').value.replace(',','.'))||CP_PROF_DEF;   // vacío = 1,5 m
+  const pilMaterial = document.getElementById('nc-pil-material').value||CP_MAT_DEF;   // vacío = fibra de vidrio
   const pilPintada = document.getElementById('nc-pil-pintada').checked;
-  const pileta = (pilLargo||pilAncho||pilProf||pilMaterial) ? {largo:pilLargo,ancho:pilAncho,profundidad:pilProf,material:pilMaterial,pintada:pilPintada} : null;
+  const pileta = {largo:pilLargo,ancho:pilAncho,profundidad:pilProf,material:pilMaterial,pintada:pilPintada||pilMaterial==='Cemento pintado'};
 
   // Leer coords: campos visibles son fuente primaria (el usuario puede haberlos editado)
   // Normalizar coma decimal → punto antes de parseFloat
@@ -8428,12 +8441,10 @@ function exportToGoogleCalendar(dateKey){
       <div style="display:flex;gap:8px">
         <input class="minput" id="nc-pil-largo" type="number" step="0.1" placeholder="Largo (m)">
         <input class="minput" id="nc-pil-ancho" type="number" step="0.1" placeholder="Ancho (m)">
-        <input class="minput" id="nc-pil-prof" type="number" step="0.1" placeholder="Profund. (m)">
+        <input class="minput" id="nc-pil-prof" type="number" step="0.1" placeholder="Profund. (1,5 si queda vacío)">
       </div>
       <select class="minput" id="nc-pil-material" style="margin-top:8px">
-        <option value="">Material...</option>
-        <option>Fibra</option><option>Cerámico</option><option>Cemento</option><option>Venecitas</option>
-        <option>Hormigón</option><option>Liner</option><option>Otro</option>
+        <option>Fibra de vidrio</option><option>Cemento pintado</option><option>Venecitas</option><option>Cerámico</option><option>Revestimiento</option>
       </select>
       <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);margin-top:8px"><input type="checkbox" id="nc-pil-pintada" style="margin:0">Pintada / desgastada (gasta mucho más ácido)</label>
     </div>
@@ -8777,7 +8788,7 @@ function calc(){
     }
     lit=Math.round(V);
   }else{
-    const L=parseFloat($('cc-l').value),A=parseFloat($('cc-a').value),P=parseFloat($('cc-p').value);
+    const L=parseFloat($('cc-l').value),A=parseFloat($('cc-a').value),P=parseFloat($('cc-p').value)||CP_PROF_DEF;
     if(!(L>0&&A>0&&P>0)){
       res.innerHTML='<p style="margin:0">Completá largo, ancho y profundidad para ver el precio.</p>';
       det.style.display='none'; return;
@@ -11723,7 +11734,7 @@ function build(from,to,names,stock){
       const emp=(e.asignaciones||[]).map(a=>names[a.user_id]||'').filter(Boolean).join(', ')||(e.assignLabel||'').replace(/^[^\wÁÉÍÓÚáéíóúñÑ]+/,'');
       const quim=(ci.quimicos||[]).map(x=>x.n+' '+x.q+' '+x.u).join(', ');
       const cob=done?((ci.cobrado||k<desde)?'Sí':'No'):'';
-      { const pi=c.pileta||{}, m2=(+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):'';
+      { const pi=(window.cpPil?cpPil(c):(c.pileta||{})), m2=(+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):'';
         const hs=e.duracionMin!=null?e.duracionMin/60:(tipo==='mant'?0.5:'');
         const nom={mant:'Mantenimiento',limpieza:'Limpieza',bomba:'Arreglo de bomba',filtro:'Cambio de carga filtrante',otro:'Trabajo puntual'}[tipo]||'Trabajo';
         full.push([c.n,pi.material||'',pi.pintada?'Sí':(pi.material?'No':''),m2!==''?{v:m2,t:'n'}:'',nom,{v:serial(k),t:'d'},dowOf(k),e.time||'',c.zone||'',done?'Completado':(e.status==='now'?'En curso':'Pendiente'),(c.plan&&c.plan.plus)?'Sí':'',(c.plan&&c.plan.mantFijo&&c.plan.mantFijo.vecino)?'Sí':'',emp,{v:valor,t:'$'},cob,ci.cobradoFecha?{v:serial(ci.cobradoFecha),t:'d'}:'',e.acidoLitros!=null?{v:e.acidoLitros,t:'n'}:'',hs!==''?{v:hs,t:'n'}:'',e.dificultad?(DIF[e.dificultad]||e.dificultad):'',r?{v:r.mo,t:'$'}:'',r?{v:r.gastos,t:'$'}:'',r?{v:r.acidoCosto,t:'$'}:'',ci.trabajoExtra?{v:ci.trabajoExtra,t:'$'}:'',ci.ventaProductos?{v:ci.ventaProductos,t:'$'}:'',r?{v:r.margen,t:'$'}:'',r&&r.cobro>0?{v:r.pct,t:'n'}:'',quim,e.notes||'']); }
@@ -11744,7 +11755,7 @@ function build(from,to,names,stock){
   const sFull={name:'Informe completo',cols:['Cliente','Material pileta','Pintada','m²','Trabajo','Fecha','Día','Hora','Zona','Estado','Plus','Vecino','Empleado','Valor total','Cobrado','Fecha de cobro','Ácido (L)','Horas','Dificultad','Mano de obra','Gastos','Costo ácido','Trabajo extra','Venta artículos','Margen','Margen %','Químicos usados','Notas'],rows:full,widths:[26,14,8,7,24,12,11,7,16,12,6,7,18,13,9,13,10,8,11,13,11,11,12,13,12,9,28,30]};
   // clientes
   const cl=(clients||[]).filter(c=>!c.deleted).slice().sort((a,b)=>String(a.n).localeCompare(String(b.n),'es')).map(c=>{
-    const p=c.plan||{}, pi=c.pileta||{}; let ori=''; try{ ori=cpOrigenOf(c); }catch(_){ ori=p.origen||''; }
+    const p=c.plan||{}, pi=(window.cpPil?cpPil(c):(c.pileta||{})); let ori=''; try{ ori=cpOrigenOf(c); }catch(_){ ori=p.origen||''; }
     const m2=(+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):'';
     return [c.n,ORI[ori]||ori||'',c.status||'',c.zone||'',c.address||'',c.phone||'',c.service||'',(c.servicios||[]).join(', '),p.freq?(FQ[p.freq]||p.freq):'',(p.dow===0||p.dow)?DOWN[p.dow]:'',(p.plus?'Sí':''),(p.mantFijo&&p.mantFijo.vecino?'Sí':''),{v:c.price||0,t:'$'},pi.material||'',pi.largo||'',pi.ancho||'',pi.profundidad||'',m2!==''?{v:m2,t:'n'}:'',pi.pintada?'Sí':'',(validCoord(c.lat,c.lng)?c.lat+', '+c.lng:''),c.notes||''];
   });
