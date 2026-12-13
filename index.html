@@ -1411,6 +1411,7 @@ html[data-theme="light"] .logo-sub{color:var(--c6)}
         <span class="pill p-green" id="pill-status-activo" onclick="filterByStatus('activo')">Activos <span class="pill-count"></span></span>
         <span class="pill p-amber" id="pill-status-pendiente" onclick="filterByStatus('pendiente')">Pendientes <span class="pill-count"></span></span>
         <span class="pill p-gray" id="pill-status-inactivo" onclick="filterByStatus('inactivo')">Inactivos <span class="pill-count"></span></span>
+        <span class="pill p-gray" id="pill-status-bloqueado" onclick="filterByStatus('bloqueado')">🚫 No volver <span class="pill-count"></span></span>
         <span class="pill" id="pill-nuevos" onclick="toggleNewSinceFilter()" style="background:rgba(78,216,160,.1);color:var(--green);border:1px solid rgba(78,216,160,.25);cursor:pointer">🆕 Nuevos <span class="pill-count"></span></span>
         <span class="pill" id="pill-svc-limpieza" onclick="filterByServicio('Limpieza total')" style="background:var(--pdim);color:var(--text2);border:1px solid var(--border);cursor:pointer">🧽 Limpieza total <span class="pill-count"></span></span>
         <span class="pill" id="pill-svc-mantenimiento" onclick="filterByServicio('Mantenimiento')" style="background:var(--pdim);color:var(--text2);border:1px solid var(--border);cursor:pointer">🔧 Mantenimiento <span class="pill-count"></span></span>
@@ -2144,6 +2145,7 @@ function nextServiceFor(clientId){
 }
 function renderMarkers(list){
   markers.forEach(m=>map.removeLayer(m));markers=[];
+  list=list.filter(c=>c.status!=='bloqueado');
   list.forEach(c=>{
     if(!validCoord(c.lat,c.lng))return; // nunca renderizar coords inválidas
     const col=ZC[c.zone]||'#7BBDE8';
@@ -2595,7 +2597,7 @@ function renderClients(list){
   const el=document.getElementById('client-list');
   if(!list.length){el.innerHTML='<div class="nodata">Sin resultados</div>';return;}
   el.innerHTML=list.map(c=>`
-    <div class="cr${c.status==='inactivo'?' cr-inactivo':''}">
+    <div class="cr${c.status==='inactivo'||c.status==='bloqueado'?' cr-inactivo':''}">
       <div class="cav ${c.avc}">${c.av}</div>
       <div style="flex:1;min-width:0" onclick="showClientHistory(${c.id})">
         <div class="cn${cpPlusCls(c)}">${esc(c.n)}${cpPlusTag(c)}${cpOrigenTag(c)}</div>
@@ -2605,7 +2607,7 @@ function renderClients(list){
       </div>
       <div style="text-align:right;flex-shrink:0;margin-right:4px">
         <div style="width:7px;height:7px;border-radius:50%;background:${c.status==='activo'?'var(--c6)':c.status==='inactivo'?'var(--text3)':'var(--amber)'};display:inline-block;margin-bottom:3px"></div>
-        ${c.status==='inactivo'?'<div style="font-size:9px;font-weight:700;color:var(--text3);letter-spacing:.3px">INACTIVO</div>':''}
+        ${c.status==='inactivo'?'<div style="font-size:9px;font-weight:700;color:var(--text3);letter-spacing:.3px">INACTIVO</div>':''}${c.status==='bloqueado'?'<div style="font-size:9px;font-weight:700;color:var(--red,#F25C5C);letter-spacing:.3px">🚫 NO VOLVER</div>':''}
         <div class="cp-px" style="font-size:9px;color:var(--text3)">$${(c.price/1000).toFixed(0)}K</div>
       </div>
       <div class="cr-actions">
@@ -2617,6 +2619,7 @@ function renderClients(list){
             ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12s3.5-7 9-7 9 7 9 7-3.5 7-9 7-9-7-9-7z"/><circle cx="12" cy="12" r="3"/></svg>'
             : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-5.5 0-9-7-9-7a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c5.5 0 9 7 9 7a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><path d="M1 1l22 22"/></svg>'}
         </div>
+        <div class="cr-ico" onclick="toggleClientVetado('${c.supabase_id||c.id}')" title="${c.status==='bloqueado'?'Volver a aceptar':'Terminamos mal: no volver'}" style="font-size:14px;line-height:1">🚫</div>
         <div class="cr-ico" onclick="confirmDeleteClient('${c.supabase_id||c.id}')" title="Eliminar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2m3 0v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6h14zM10 11v6M14 11v6"/></svg>
         </div>
@@ -2626,6 +2629,18 @@ function renderClients(list){
 // Marca/desmarca un cliente como inactivo (no lo borra, solo lo saca de "Activos"
 // y lo manda al filtro "Inactivos" — para clientes que no renovaron pero
 // podrían volver más adelante).
+// 'No volver': relación terminada mal. El cliente queda en el historial (no se borra) pero se oculta de las listas, el mapa y los selectores.
+function toggleClientVetado(clientId){
+  const id=resolveClientId(clientId), c=getClientById(id);
+  if(!c){ toast('⚠ Este cliente ya no existe'); filterClients(); return; }
+  const antes=c.status;
+  if(antes==='bloqueado'){ { const pv=(c.plan&&c.plan.vetadoPrev)||c._prevStatus; c.status=(pv&&pv!=='bloqueado')?pv:'inactivo'; if(c.plan){ c.plan=Object.assign({},c.plan); delete c.plan.vetadoFecha; delete c.plan.vetadoPrev; } } toast('✓ '+c.n+' vuelve a aceptarse (quedó '+c.status+')'); }
+  else { c._prevStatus=antes; c.status='bloqueado'; c.plan=Object.assign({},c.plan||{},{vetadoFecha:TODAY_KEY,vetadoPrev:antes}); }
+  c._edited=true; filterClients(); if(mapInit) renderMarkers(clients.filter(cl=>!cl.deleted)); dbSaveAndRefresh();
+  if(c.supabase_id){ saveClienteToSupabase(c).catch(()=>queueSync('save_cliente',{clientId:id})); }
+  if(antes!=='bloqueado'&&typeof cpSnack==='function') cpSnack('🚫 '+c.n+': no volver. Se oculta de las listas.','Deshacer',()=>{ c.status=antes; c.plan=Object.assign({},c.plan); delete c.plan.vetadoFecha; delete c.plan.vetadoPrev; filterClients(); if(mapInit) renderMarkers(clients.filter(cl=>!cl.deleted)); dbSaveAndRefresh(); if(c.supabase_id) saveClienteToSupabase(c).catch(()=>{}); });
+  else if(antes!=='bloqueado') toast('🚫 '+c.n+': no volver');
+}
 function toggleClientActive(clientId){
   const id = resolveClientId(clientId);
   const c = getClientById(id);
@@ -2699,6 +2714,7 @@ function filterClients(){
   if(sfil==='sinGPS') list=list.filter(c=>!validCoord(c.lat,c.lng));
   else if(sfil==='incompletos') list=list.filter(c=>clientMissingFields(c).length);
   else if(sfil) list=list.filter(c=>c.status===sfil);
+  else if(!q) list=list.filter(c=>c.status!=='bloqueado');   // 'Todos' no muestra a los que se cortó la relación (salen al buscarlos o en 🚫 No volver)
   if(newSinceDate) list=list.filter(c=>c.fechaCreacion && c.fechaCreacion.slice(0,10)>=newSinceDate);
   if(svcFilter) list=list.filter(c=>(c.servicios||[]).includes(svcFilter));
   if(q)list=list.filter(c=>c.n.toLowerCase().includes(q)||c.zone.toLowerCase().includes(q));
@@ -2719,7 +2735,8 @@ function filterByStatus(s){sfil=s;filterClients();}
 function updateFilterCounts(){
   const base = clients.filter(c=>!c.deleted);
   const counts = {
-    todos: base.length,
+    todos: base.filter(c=>c.status!=='bloqueado').length,
+    bloqueado: base.filter(c=>c.status==='bloqueado').length,
     activo: base.filter(c=>c.status==='activo').length,
     pendiente: base.filter(c=>c.status==='pendiente').length,
     inactivo: base.filter(c=>c.status==='inactivo').length,
@@ -2733,6 +2750,7 @@ function updateFilterCounts(){
   set('pill-status-activo',counts.activo);
   set('pill-status-pendiente',counts.pendiente);
   set('pill-status-inactivo',counts.inactivo);
+  set('pill-status-bloqueado',counts.bloqueado);
   set('pill-nuevos',counts.nuevos);
   set('pill-svc-limpieza',counts.limpieza);
   set('pill-svc-mantenimiento',counts.mantenimiento);
@@ -4311,7 +4329,7 @@ function confirmYes(){
     Object.keys(schedule).forEach(k=>{
       schedule[k]=schedule[k].filter(e=>e.clientId!==id);
     });
-    renderClients(clients.filter(c=>!c.deleted&&(!sfil||c.status===sfil)));
+    renderClients(clients.filter(c=>!c.deleted&&(sfil?c.status===sfil:c.status!=='bloqueado')));
     updateFilterCounts();
     renderToday();
     renderCalendar();
@@ -6364,7 +6382,7 @@ window.addEventListener('pagehide',     () => dbSaveNow()); // iOS Safari
 // Actualiza la lista de sugerencias de clientes (datalist) al escribir un nombre
 function refreshClientDatalist(){
   const el = document.getElementById('cli-dl');
-  if(el) el.innerHTML = clients.filter(c=>!c.deleted).map(c=>`<option value="${esc(c.n)}">`).join('');
+  if(el) el.innerHTML = clients.filter(c=>!c.deleted&&c.status!=='bloqueado').map(c=>`<option value="${esc(c.n)}">`).join('');
 }
 
 // Llama dbSave + actualiza datalist
@@ -6423,7 +6441,7 @@ function renderDashboard(){
 }
 function renderDashboardPaint(){
   const now = new Date();
-  const activeClients = clients.filter(c=>!c.deleted);
+  const activeClients = clients.filter(c=>!c.deleted&&c.status!=='bloqueado');
   const activeCount   = activeClients.length;
   const activosCount  = activeClients.filter(c=>c.status==='activo').length;
 
