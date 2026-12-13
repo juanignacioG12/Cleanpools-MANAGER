@@ -2769,7 +2769,8 @@ function clientMissingFields(c){
   if(!p || !num(p.largo) || !num(p.ancho)) m.push('medidas');
   if(!String(c.phone||'').trim()) m.push('teléfono');
   const addr = String(c.address||'').trim();
-  if(!addr || addr.toLowerCase()===String(c.zone||'').trim().toLowerCase()) m.push('dirección');
+  const ubicado = validCoord(c.lat,c.lng) || !!String(c.googleMapsUrl||'').trim();   // ubicación marcada en el mapa = dirección resuelta
+  if(!ubicado && (!addr || addr.toLowerCase()===String(c.zone||'').trim().toLowerCase())) m.push('dirección');
   if(!(c.servicios||[]).length) m.push('servicios');
   return m;
 }
