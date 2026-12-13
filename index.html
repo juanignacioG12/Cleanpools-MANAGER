@@ -8380,8 +8380,9 @@ function exportToGoogleCalendar(dateKey){
       </select>
     </div>
     <div class="mfield" id="nc-reco-box" style="border:1px solid var(--border);border-radius:12px;padding:10px 12px">
-      <div class="mlabel">Recorrido del cliente · cómo empezó</div>
-      <div class="aa-chips" id="nc-origen-chips"></div>
+      <div class="mlabel">Servicios del cliente · podés elegir varios</div>
+      <div class="aa-chips" id="nc-svc-chips"></div>
+      <div class="aa-chips" id="nc-origen-chips" style="display:none"></div>
       <div id="nc-limp-row" style="display:none;margin-top:8px">
         <div style="display:flex;gap:8px">
           <select class="minput" id="nc-limp-estado"><option value="pend">Limpieza inicial: pendiente</option><option value="hecha">Limpieza inicial: ya hecha</option></select>
@@ -9064,9 +9065,24 @@ function fillAssignOptions(selected){
 window._ncOrigen='mant';
 window.cpOrigenSet=function(o){
   window._ncOrigen=o;
-  document.querySelectorAll('#nc-origen-chips .aa-chip').forEach(e=>e.classList.toggle('on',e.dataset.o===o));
+  document.querySelectorAll('#nc-origen-chips .aa-chip[data-o]').forEach(e=>e.classList.toggle('on',e.dataset.o===o));
   const lr=document.getElementById('nc-limp-row'); if(lr) lr.style.display=(o==='limpieza_mant'||o==='limpieza')?'block':'none';
   const pb=document.getElementById('nc-plan-box'); if(pb) pb.style.display=(o==='mant'||o==='limpieza_mant')?'':'none';
+};
+// ── servicios del cliente: se pueden elegir varios (mantenimiento + limpieza + reparación/filtrado) ──
+const CP_SVCS={mant:'🔧 Mantenimiento',limp:'🧼 Limpieza inicial',rep:'🛠 Reparación / filtrado'};
+window._ncSvcs=new Set(['mant']);
+function cpSvcsDeOrigen(o){ return o==='limpieza_mant'?['mant','limp']:o==='limpieza'?['limp']:o==='puntual'?['rep']:['mant']; }
+function cpSvcsOf(c){ const p=c&&c.plan; if(p&&Array.isArray(p.servicios)&&p.servicios.length) return p.servicios.filter(k=>CP_SVCS[k]); return cpSvcsDeOrigen(cpOrigenOf(c)); }
+function cpOrigenDeSvcs(S){ const m=S.has('mant'), l=S.has('limp'); return m&&l?'limpieza_mant':m?'mant':l?'limpieza':S.has('rep')?'puntual':'mant'; }
+window.cpSvcChips=function(){
+  const ch=document.getElementById('nc-svc-chips'); if(!ch) return;
+  ch.innerHTML=Object.keys(CP_SVCS).map(k=>`<span class="aa-chip${window._ncSvcs.has(k)?' on':''}" onclick="cpSvcToggle('${k}')">${CP_SVCS[k]}</span>`).join('');
+};
+window.cpSvcToggle=function(k){
+  const S=window._ncSvcs; if(S.has(k)) S.delete(k); else S.add(k);
+  if(!S.size) S.add(k);   // siempre al menos uno
+  cpSvcChips(); cpOrigenSet(cpOrigenDeSvcs(S)); cpFichaDerive();
 };
 window.cpFichaDerive=function(){
   const o=window._ncOrigen||'mant';
@@ -9075,9 +9091,10 @@ window.cpFichaDerive=function(){
   const svc=cpDeriveService(tmp);
   const sel=document.getElementById('nc-svc'); if(sel) sel.value=svc;
   const on=(id,v)=>{const e=document.getElementById(id); if(e) e.checked=v;};
-  on('nc-svc-limpieza',o==='limpieza'||o==='limpieza_mant');
-  on('nc-svc-mantenimiento',o==='mant'||o==='limpieza_mant');
-  on('nc-svc-reparacion',o==='puntual');
+  const S=window._ncSvcs||new Set(cpSvcsDeOrigen(o));
+  on('nc-svc-limpieza',S.has('limp'));
+  on('nc-svc-mantenimiento',S.has('mant'));
+  on('nc-svc-reparacion',S.has('rep'));
 };
 // historial automático: visitas reales del cliente por tipo
 window.cpHistorialLoad=async function(c){
@@ -9110,7 +9127,8 @@ window.cpPlanFill=function(c){
   const p=(c&&c.plan)||{};
   const ch=document.getElementById('nc-origen-chips');
   if(ch) ch.innerHTML=Object.keys(CP_ORIGENES).map(k=>`<span class="aa-chip" data-o="${k}" onclick="cpOrigenSet('${k}')">${CP_ORIGENES[k]}</span>`).join('');
-  cpOrigenSet(c?cpOrigenOf(c):'mant');
+  window._ncSvcs=new Set(c?cpSvcsOf(c):['mant']); cpSvcChips();
+  cpOrigenSet(cpOrigenDeSvcs(window._ncSvcs));
   { const e=document.getElementById('nc-limp-estado'); if(e) e.value=p.limpieza||'pend'; const f=document.getElementById('nc-limp-fecha'); if(f) f.value=p.limpiezaFecha||''; }
   cpHistorialLoad(c);
   const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v;};
@@ -9128,9 +9146,10 @@ window.cpPlanRead=function(prev){
   const freq=g('nc-plan-freq'),dow=g('nc-plan-dow'),time=g('nc-plan-time'),assign=g('nc-plan-assign'),start=g('nc-plan-start');
   const plus=!!(document.getElementById('nc-plan-plus')||{}).checked;
   const origen=window._ncOrigen||'mant';
+  const _svcs=[...(window._ncSvcs||[])];
   const hasMant=(origen==='mant'||origen==='limpieza_mant');
   const conLimp=(origen==='limpieza_mant'||origen==='limpieza');
-  const out=Object.assign({},prev||{},{origen});
+  const out=Object.assign({},prev||{},{origen,servicios:_svcs.length?_svcs:cpSvcsDeOrigen(origen)});
   if(conLimp){ out.limpieza=g('nc-limp-estado')||'pend'; out.limpiezaFecha=g('nc-limp-fecha'); } else { delete out.limpieza; delete out.limpiezaFecha; }
   if(hasMant){ Object.assign(out,{freq,dow:dow===''?null:Number(dow),time,assign,start,plus}); }
   else { out.freq=''; out.plus=false; out.start=''; out.dow=null; out.time=''; out.assign=''; }   // sin mantenimiento no queda en la bandeja
