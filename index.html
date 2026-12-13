@@ -2539,6 +2539,9 @@ function showClientHistory(clientId){
       info.push('🧪 Mant. con químicos: cargá largo, ancho y profundidad de la pileta para calcularlo');
     }
   }
+  { const ini=(cl.plan&&cl.plan.inicio)||{}, fd=f=>f?(' ('+f.slice(8,10)+'/'+f.slice(5,7)+'/'+f.slice(0,4)+')'):'';
+    if(ini.limpieza&&ini.limpieza.done) info.push('🧼 Limpieza de inicio realizada'+fd(ini.limpieza.fecha));
+    if(ini.filtro&&ini.filtro.done) info.push('🔧 Cambio de filtro realizado'+fd(ini.filtro.fecha)); }
   if(cl.notes)    info.push('📝 '+cl.notes);
   document.getElementById('hist-client-info').innerHTML = info.join('<br>');
 
@@ -5003,6 +5006,8 @@ function cpEsPrimeraVisita(e){
   if(!_primCache){ _primCache={}; Object.keys(schedule).sort().forEach(k=>(schedule[k]||[]).forEach(j=>{ if(_primCache[j.clientId]==null) _primCache[j.clientId]=k; })); }
   const same=x=>x===e||(e.supabase_id&&x.supabase_id===e.supabase_id)||(e._lid!=null&&x._lid===e._lid);   // las listas trabajan con copias de la visita
   const k=e.dateKey||Object.keys(schedule).find(d=>(schedule[d]||[]).some(same));
+  { const ini=(getClientById(e.clientId)||{}).plan; const li=ini&&ini.inicio&&ini.inicio.limpieza;   // si ya se marcó la limpieza de inicio, solo vale la visita de esa fecha
+    if(li&&li.done) return !!li.fecha&&k===li.fecha; }
   return k!=null&&_primCache[e.clientId]===k;
 }
 // nombre del servicio de ESTA visita (no el que el cliente tiene cargado hoy)
@@ -11757,9 +11762,9 @@ function build(from,to,names,stock){
   const cl=(clients||[]).filter(c=>!c.deleted).slice().sort((a,b)=>String(a.n).localeCompare(String(b.n),'es')).map(c=>{
     const p=c.plan||{}, pi=(window.cpPil?cpPil(c):(c.pileta||{})); let ori=''; try{ ori=cpOrigenOf(c); }catch(_){ ori=p.origen||''; }
     const m2=(+pi.largo>0&&+pi.ancho>0)?(+pi.largo)*(+pi.ancho):'';
-    return [c.n,ORI[ori]||ori||'',c.status||'',c.zone||'',c.address||'',c.phone||'',c.service||'',(c.servicios||[]).join(', '),p.freq?(FQ[p.freq]||p.freq):'',(p.dow===0||p.dow)?DOWN[p.dow]:'',(p.plus?'Sí':''),(p.mantFijo&&p.mantFijo.vecino?'Sí':''),{v:c.price||0,t:'$'},pi.material||'',pi.largo||'',pi.ancho||'',pi.profundidad||'',m2!==''?{v:m2,t:'n'}:'',pi.pintada?'Sí':'',(validCoord(c.lat,c.lng)?c.lat+', '+c.lng:''),c.notes||''];
+    return [c.n,ORI[ori]||ori||'',c.status||'',c.zone||'',c.address||'',c.phone||'',c.service||'',(c.servicios||[]).join(', '),p.freq?(FQ[p.freq]||p.freq):'',(p.dow===0||p.dow)?DOWN[p.dow]:'',(p.plus?'Sí':''),(p.mantFijo&&p.mantFijo.vecino?'Sí':''),{v:c.price||0,t:'$'},pi.material||'',pi.largo||'',pi.ancho||'',pi.profundidad||'',m2!==''?{v:m2,t:'n'}:'',pi.pintada?'Sí':'',(validCoord(c.lat,c.lng)?c.lat+', '+c.lng:''),(p.inicio&&p.inicio.limpieza&&p.inicio.limpieza.done)?(p.inicio.limpieza.fecha?{v:serial(p.inicio.limpieza.fecha),t:'d'}:'Sí'):'',(p.inicio&&p.inicio.filtro&&p.inicio.filtro.done)?(p.inicio.filtro.fecha?{v:serial(p.inicio.filtro.fecha),t:'d'}:'Sí'):'',c.notes||''];
   });
-  const sCli={name:'Clientes',cols:['Cliente','Tipo','Estado','Zona','Dirección','Teléfono','Servicio','Servicios','Frecuencia','Día habitual','Plus','Vecino','Valor','Material pileta','Largo (m)','Ancho (m)','Prof. (m)','m²','Pintada','GPS','Notas'],rows:cl,widths:[26,22,10,16,30,15,18,26,13,12,6,7,12,14,9,9,9,8,8,22,30]};
+  const sCli={name:'Clientes',cols:['Cliente','Tipo','Estado','Zona','Dirección','Teléfono','Servicio','Servicios','Frecuencia','Día habitual','Plus','Vecino','Valor','Material pileta','Largo (m)','Ancho (m)','Prof. (m)','m²','Pintada','GPS','Limpieza de inicio','Cambio de filtro','Notas'],rows:cl,widths:[26,22,10,16,30,15,18,26,13,12,6,7,12,14,9,9,9,8,8,22,16,16,30]};
   const sSt={name:'Stock',cols:['Insumo','Unidad','Cantidad','Aviso mínimo','Consumo Plus por visita','Estado'],rows:(stock||[]).map(s=>[s.nombre,s.unidad,{v:s.cantidad,t:'n'},{v:s.minimo,t:'n'},{v:s.consumo_plus||0,t:'n'},(s.minimo>0&&s.cantidad<=s.minimo)?'Comprar':'Bien']),widths:[24,9,10,13,22,10]};
   // resumen
   const sum=(a,i)=>a.reduce((t,r)=>t+((r[i]&&r[i].v)||0),0), cuenta=(a,f)=>a.filter(f).length;
@@ -11819,6 +11824,48 @@ const _menu=window.showUserMenu;
 if(typeof _menu==='function') window.showUserMenu=function(){
   const r=_menu.apply(this,arguments);
   try{ if(admin()){ const sh=document.querySelector('.cpx-sh'); if(sh){ const last=sh.lastElementChild, d=document.createElement('div'); d.className='cpx-row'; d.innerHTML='<span>📊 Exportar a Excel</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxExcel()">Abrir</button>'; sh.insertBefore(d,last); } } }catch(e){}
+  return r;
+};
+})();
+
+</script>
+<script id="mejoras17">
+/* ═══ Cliente: "Limpieza de inicio realizada" y "Cambio de filtro realizado" (con fecha). Se marcan solos al completar esos trabajos ═══ */
+(function(){
+'use strict';
+const _fill=window.cpPlanFill, _read=window.cpPlanRead;
+function ensureUI(){
+  if(document.getElementById('cpx-ini')) return;
+  const ref=document.getElementById('nc-pil-pintada'); if(!ref) return;
+  const host=ref.closest('.mfield'); if(!host) return;
+  const d=document.createElement('div'); d.className='mfield'; d.id='cpx-ini';
+  const row=(id,txt)=>'<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><label style="flex:1;display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" id="'+id+'" style="margin:0;width:20px;height:20px">'+txt+'</label><input type="date" class="minput" id="'+id+'d" style="width:150px;flex:none" aria-label="Fecha"></div>';
+  d.innerHTML='<div class="mlabel">Trabajos ya realizados a este cliente</div>'+row('cpx-ini-l','🧼 Limpieza de inicio realizada')+row('cpx-ini-f','🔧 Cambio de filtro realizado')+'<div style="font-size:11px;color:var(--text3);margin-top:6px">La fecha es opcional. Se marcan solos cuando completás una limpieza o un cambio de filtro de este cliente.</div>';
+  host.insertAdjacentElement('afterend',d);
+  [['cpx-ini-l'],['cpx-ini-f']].forEach(([id])=>{ const c=document.getElementById(id), f=document.getElementById(id+'d');
+    c.addEventListener('change',()=>{ if(c.checked&&!f.value) f.value=TODAY_KEY; if(!c.checked) f.value=''; });
+    f.addEventListener('change',()=>{ if(f.value) c.checked=true; }); });
+}
+try{ ensureUI(); }catch(e){}
+window.cpPlanFill=function(c){
+  const r=_fill.apply(this,arguments);
+  try{ ensureUI(); const ini=(c&&c.plan&&c.plan.inicio)||{};
+    [['l','limpieza'],['f','filtro']].forEach(([k,n])=>{ const o=ini[n]||{}; const ck=document.getElementById('cpx-ini-'+k), fd=document.getElementById('cpx-ini-'+k+'d'); if(ck){ ck.checked=!!o.done; fd.value=o.fecha||''; } }); }catch(e){}
+  return r;
+};
+window.cpPlanRead=function(prev){
+  const out=_read.apply(this,arguments);
+  try{ const g=k=>{ const ck=document.getElementById('cpx-ini-'+k); return ck&&ck.checked?{done:true,fecha:document.getElementById('cpx-ini-'+k+'d').value||''}:null; };
+    if(document.getElementById('cpx-ini')){ const l=g('l'), f=g('f'); const ini={}; if(l) ini.limpieza=l; if(f) ini.filtro=f; if(Object.keys(ini).length) out.inicio=ini; else delete out.inicio; } }catch(e){}
+  return out;
+};
+// ── automático: al completar una limpieza o un cambio de filtro, queda anotado en el cliente
+const _ss=window.cpSetStatus;
+window.cpSetStatus=function(e,dateKey,status){
+  const prev=e&&e.status, r=_ss.apply(this,arguments);
+  try{ if(e&&status==='done'&&prev!=='done'){ const c=getClientById(e.clientId); if(c&&!c.deleted){ const t=infTipo(e,c);
+      if(t==='limpieza'||t==='filtro'){ const n=t==='limpieza'?'limpieza':'filtro'; const ini=Object.assign({},(c.plan&&c.plan.inicio)||{});
+        if(n==='filtro'||!(ini.limpieza&&ini.limpieza.done)){ ini[n]={done:true,fecha:dateKey}; c.plan=Object.assign({},c.plan||{},{inicio:ini}); try{ dbSave(); }catch(_){} try{ saveClienteToSupabase(c); }catch(_){} } } } } }catch(_){}
   return r;
 };
 })();
