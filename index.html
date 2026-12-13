@@ -2526,7 +2526,7 @@ function showClientHistory(clientId){
     const partes=[];
     if(medidas.length) partes.push(medidas.join(' x ')+' m');
     if(p.material) partes.push(p.material+(p.pintada?' pintada':''));
-    if(partes.length) info.push('🏊 '+(cpPiletasExtra(cl).length?'Pileta 1: ':'')+partes.join(' · '));
+    if(partes.length) info.push('🏊 '+(cpPiletasExtra(cl).length?((cl.plan&&cl.plan.pil1Nombre)||'Pileta 1')+': ':'')+partes.join(' · '));
     cpPiletasExtra(cl).forEach((x,i)=>{ const md=[x.largo,x.ancho,x.profundidad].filter(Boolean).join(' x '); info.push('🏊 '+(x.nombre||('Pileta '+(i+2)))+': '+(md?md+' m':'sin medidas')+' · '+x.material+(x.pintada&&x.material!=='Cemento pintado'?' pintada':'')); });
   }
   // Mantenimiento con químicos (Plus), calculado con las medidas de la pileta del cliente
@@ -11904,7 +11904,7 @@ window.cpSetStatus=function(e,dateKey,status){
 (function(){
 'use strict';
 const _fill=window.cpPlanFill, _read=window.cpPlanRead;
-let EX=[];   // piletas extra en edición
+let EX=[], N1='';   // piletas extra en edición
 const MATS=()=>(window.CP_MATERIALES||['Fibra de vidrio','Cemento pintado','Venecitas','Cerámico','Revestimiento']);
 const esc2=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 function ensureUI(){
@@ -11912,14 +11912,15 @@ function ensureUI(){
   const ref=document.getElementById('nc-pil-pintada'); if(!ref) return;
   const host=ref.closest('.mfield'); if(!host) return;
   const d=document.createElement('div'); d.className='mfield'; d.id='cpx-mp';
-  d.innerHTML='<label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" id="cpx-mp-on" style="margin:0;width:20px;height:20px">🏊 Tiene más de una pileta <span style="color:var(--text3);font-size:11px">(complejos)</span></label><div id="cpx-mp-list" style="display:none;margin-top:8px"></div>';
+  d.innerHTML='<label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" id="cpx-mp-on" style="margin:0;width:20px;height:20px">🏊 Tiene más de una pileta <span style="color:var(--text3);font-size:11px">(complejos)</span></label><input class="minput" id="cpx-mp-n1" placeholder="Nombre de la pileta 1 (opcional, ej. grande)" style="display:none;margin-top:8px"><div id="cpx-mp-list" style="display:none;margin-top:8px"></div>';
   host.insertAdjacentElement('afterend',d);
-  document.getElementById('cpx-mp-on').addEventListener('change',e=>{ if(e.target.checked&&!EX.length) EX.push({nombre:'',largo:'',ancho:'',profundidad:'',material:'Fibra de vidrio'}); if(!e.target.checked) EX=[]; draw(); });
+  document.getElementById('cpx-mp-on').addEventListener('change',e=>{ if(e.target.checked&&!EX.length) EX.push({nombre:'',largo:'',ancho:'',profundidad:'',material:'Fibra de vidrio'}); if(!e.target.checked){ EX=[]; N1=''; } draw(); });
 }
 function sync(){ document.querySelectorAll('#cpx-mp-list .cpx-mp-it').forEach((el,i)=>{ if(!EX[i]) return; const g=k=>el.querySelector('[data-k="'+k+'"]'); EX[i]={nombre:g('nombre').value.trim(),largo:g('largo').value,ancho:g('ancho').value,profundidad:g('profundidad').value,material:g('material').value}; }); }
 function draw(){
   const on=document.getElementById('cpx-mp-on'), box=document.getElementById('cpx-mp-list'); if(!on||!box) return;
   on.checked=EX.length>0; box.style.display=EX.length?'block':'none';
+  const n1=document.getElementById('cpx-mp-n1'); if(n1){ n1.style.display=EX.length?'':'none'; n1.value=N1; n1.oninput=()=>{ N1=n1.value; }; }
   box.innerHTML=EX.map((x,i)=>'<div class="cpx-mp-it" style="border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:8px">'
     +'<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><input class="minput" data-k="nombre" placeholder="Pileta '+(i+2)+' (nombre opcional, ej. chica)" value="'+esc2(x.nombre)+'"><button type="button" class="cpx-btn g" data-del="'+i+'" style="width:auto;padding:6px 10px" aria-label="Quitar pileta">✕</button></div>'
     +'<div style="display:flex;gap:6px"><input class="minput" data-k="largo" type="number" step="any" inputmode="decimal" placeholder="Largo" value="'+esc2(x.largo)+'"><input class="minput" data-k="ancho" type="number" step="any" inputmode="decimal" placeholder="Ancho" value="'+esc2(x.ancho)+'"><input class="minput" data-k="profundidad" type="number" step="any" inputmode="decimal" placeholder="Prof. (1,5)" value="'+esc2(x.profundidad)+'"></div>'
@@ -11931,7 +11932,7 @@ function draw(){
 try{ ensureUI(); }catch(e){}
 window.cpPlanFill=function(c){
   const r=_fill.apply(this,arguments);
-  try{ ensureUI(); EX=((c&&c.plan&&c.plan.piletas)||[]).map(x=>Object.assign({},x)); draw(); }catch(e){}
+  try{ ensureUI(); EX=((c&&c.plan&&c.plan.piletas)||[]).map(x=>Object.assign({},x)); N1=(c&&c.plan&&c.plan.pil1Nombre)||''; draw(); }catch(e){}
   return r;
 };
 window.cpPlanRead=function(prev){
@@ -11939,7 +11940,7 @@ window.cpPlanRead=function(prev){
   try{ if(document.getElementById('cpx-mp')){ sync();
       const num=v=>{ const n=parseFloat(String(v).replace(',','.')); return n>0?n:null; };
       const list=EX.map(x=>({nombre:x.nombre||'',largo:num(x.largo),ancho:num(x.ancho),profundidad:num(x.profundidad)||(window.CP_PROF_DEF||1.5),material:x.material||'Fibra de vidrio',pintada:x.material==='Cemento pintado'})).filter(x=>x.largo||x.ancho||x.nombre);
-      if(list.length) out.piletas=list; else delete out.piletas; } }catch(e){}
+      if(list.length){ out.piletas=list; const n=String(N1||'').trim(); if(n) out.pil1Nombre=n; else delete out.pil1Nombre; } else { delete out.piletas; delete out.pil1Nombre; } } }catch(e){}
   return out;
 };
 })();
