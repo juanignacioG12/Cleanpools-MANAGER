@@ -2079,13 +2079,13 @@ function findOrCreateClient(name,zone,svc,price,addr,lat,lng){
   if(cl)return cl.id;
   const av=name.split(' ').slice(0,2).map(w=>w[0]).join('').toUpperCase().slice(0,2);
   const id=nextClientId++;
-  const z=zone||'Capital';
+  const z=zone||'';
   // Sin coordenadas reales → null (antes se inventaba una posición "aproximada"
   // que no se distinguía de una real y mandaba a navegar a un lugar falso).
   const coords = (lat!=null && lng!=null && validCoord(lat,lng)) ? [lat,lng] : [null,null];
   clients.push({n:name,zone:z,service:svc||'Mant. semanal',price:price||25000,
     status:'activo',av,avc:AV[id%AV.length],last:'hoy',lat:coords[0],lng:coords[1],id,
-    phone:'',address:addr||z||'',notes:'',deleted:false,googleMapsUrl:'',fechaCreacion:new Date().toISOString()});
+    phone:'',address:addr||'',notes:'',deleted:false,googleMapsUrl:'',fechaCreacion:new Date().toISOString()});
   return id;
 }
 
@@ -5724,17 +5724,18 @@ function locOpenPicker(){
     locPickMap=L.map('locpick-map',{zoomControl:true,attributionControl:false}).setView(start,14);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(locPickMap);
     const icon=L.divIcon({className:'',html:'<div style="width:16px;height:16px;border-radius:50%;background:#7BBDE8;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>',iconSize:[16,16],iconAnchor:[8,8]});
-    locPickMarker=L.marker(start,{icon,draggable:true}).addTo(locPickMap);
-    locPickMap.on('click',e=>{ locPickMarker.setLatLng(e.latlng); });
-    // Show coordinates on drag
-    locPickMarker.on('dragend',()=>{
-      const ll=locPickMarker.getLatLng();
-      toast(ll.lat.toFixed(5)+', '+ll.lng.toFixed(5));
-    });
+    // Sin marcador inicial: la ubicación solo existe si el usuario toca el mapa (o el cliente ya tenía una)
+    const putMarker=ll=>{
+      if(locPickMarker){ locPickMarker.setLatLng(ll); return; }
+      locPickMarker=L.marker(ll,{icon,draggable:true}).addTo(locPickMap);
+      locPickMarker.on('dragend',()=>{ const p=locPickMarker.getLatLng(); toast(p.lat.toFixed(5)+', '+p.lng.toFixed(5)); });
+    };
+    if(!isNaN(curLat)&&!isNaN(curLng)) putMarker(start); else toast('👆 Tocá el mapa donde está la pileta');
+    locPickMap.on('click',e=>putMarker(e.latlng));
   },100);
 }
 function locConfirmPick(){
-  if(!locPickMarker)return;
+  if(!locPickMarker){ toast('👆 Tocá el mapa para marcar la ubicación'); return; }
   const ll=locPickMarker.getLatLng();
   if(locSetCoords(ll.lat,ll.lng)){
     closeModal('locpick');
@@ -5869,7 +5870,7 @@ async function saveCliente(){
   const mapsUrl = document.getElementById('nc-mapsurl').value.trim();
   const hasCoords = validCoord(latVal,lngVal);
   if(!hasCoords && (rawLat||rawLng)){
-    toast('⚠ Coords ('+rawLat+', '+rawLng+') no válidas — se usará aproximación por zona.');
+    toast('⚠ Coordenadas ('+rawLat+', '+rawLng+') no válidas — no se guardaron');
   }
 
   if(editId!==''){
