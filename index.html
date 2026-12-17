@@ -2009,9 +2009,15 @@ const clients=[]; // se llena dinámicamente desde Supabase (ver syncFromSupabas
 // busca por el id real del cliente, sin importar su posición.
 // Lo cobrado por un trabajo: valor del trabajo + venta de artículos + trabajo extra.
 // (Lo que no se cargó cuenta como $0.) Lo usan todos los totales de ingresos.
+// Valor fijo de químicos de un mantenimiento (Plus): se suma solo al valor de cada visita de mantenimiento del cliente
+function cpQuimFijo(e,cl){
+  const q=cl&&cl.plan&&cl.plan.mantFijo&&Number(cl.plan.mantFijo.quim);
+  if(!(q>0)||!e) return 0;
+  try{ return (e.tipo!=='puntual'&&infTipo(e,cl)==='mant')?q:0; }catch(_){ return 0; }
+}
 function jobIncome(e,cl){
   const ci=(e&&e.cierre)||{};
-  return ((e&&e.price)??(cl&&cl.price)??0)+(ci.ventaProductos||0)+(ci.trabajoExtra||0);
+  return ((e&&e.price)??(cl&&cl.price)??0)+cpQuimFijo(e,cl)+(ci.ventaProductos||0)+(ci.trabajoExtra||0);
 }
 function getClientById(id){
   if(id==null) return undefined;
@@ -5075,7 +5081,7 @@ function infRows(from,to){
       const cl=getClientById(e.clientId);
       if(!cl||cl.deleted) return;
       const tipo=infTipo(e,cl), ci=e.cierre||{};
-      const price=(e.price??cl.price??0), venta=ci.ventaProductos||0, extra=ci.trabajoExtra||0;
+      const price=(e.price??cl.price??0)+cpQuimFijo(e,cl), venta=ci.ventaProductos||0, extra=ci.trabajoExtra||0;   // price incluye el valor fijo de químicos
       const ac=(e.acidoLitros!=null)?e.acidoLitros:null;
       const acidoCosto=(ac||0)*INF.acido;
       const moDef={limpieza:INF.moLimpieza,mant:INF.moMant,bomba:INF.moBomba,filtro:INF.moFiltro}[tipo]||0;
@@ -11529,17 +11535,17 @@ window.cpPlanFill=function(c){
 window.cpPlanRead=function(prev){
   const out=_read.apply(this,arguments);
   const keys=Object.keys(PQ).filter(k=>PQ[k]!=null);
-  { const mk={}; if(MF.vecino) mk.vecino=true; if(MF.mo!=null&&MF.mo!=='') mk.mo=MF.mo; if(MF.gastos>0) mk.gastos=MF.gastos; if(Object.keys(mk).length) out.mantFijo=mk; else delete out.mantFijo; }
+  { const mk={}; if(MF.vecino) mk.vecino=true; if(MF.mo!=null&&MF.mo!=='') mk.mo=MF.mo; if(MF.gastos>0) mk.gastos=MF.gastos; if(MF.quim>0) mk.quim=MF.quim; if(Object.keys(mk).length) out.mantFijo=mk; else delete out.mantFijo; }
   if(keys.length){ out.plusQuim={}; keys.forEach(k=>{ out.plusQuim[k]=PQ[k]; }); } else delete out.plusQuim;
   return out;
 };
-function pintarMF(){ const m=document.getElementById('cpx-mf-btn'); if(!m) return; const t=[]; if(MF.mo!=null&&MF.mo!=='') t.push('mano de obra $'+fmt(MF.mo)); if(MF.gastos>0) t.push('gastos $'+fmt(MF.gastos)); if(MF.vecino) t.unshift('🏘 vecino'); m.textContent='🔧 Datos fijos de cada mantenimiento'+(t.length?' · '+t.join(', '):' · sin cargar'); }
+function pintarMF(){ const m=document.getElementById('cpx-mf-btn'); if(!m) return; const t=[]; if(MF.mo!=null&&MF.mo!=='') t.push('mano de obra $'+fmt(MF.mo)); if(MF.gastos>0) t.push('gastos $'+fmt(MF.gastos)); if(MF.quim>0) t.push('químicos +$'+fmt(MF.quim)); if(MF.vecino) t.unshift('🏘 vecino'); m.textContent='🔧 Datos fijos de cada mantenimiento'+(t.length?' · '+t.join(', '):' · sin cargar'); }
 function abrirMF(){
   const vp=(typeof INF!=='undefined'&&INF.moVecino)||4000, vm=(typeof INF!=='undefined'&&INF.moMant)||3000;
-  const sh=window.__cpxSheet('<h3>🔧 Datos fijos del mantenimiento</h3><div style="font-size:12px;opacity:.75;margin-bottom:8px">Se usan en <b>todos</b> los mantenimientos de este cliente, sin cargar nada cada semana. Si un día es distinto, lo cambiás en esa tarea.</div><label class="cpx-row" style="justify-content:flex-start;gap:10px;margin-bottom:6px"><input type="checkbox" id="cpx-mf-v" style="width:22px;height:22px;margin:0"'+(MF.vecino?' checked':'')+'><span><b>🏘 Mantenimiento vecino</b><br><small style="opacity:.75">Se paga $'+fmt(vp)+' en vez de $'+fmt(vm)+' (lo hacemos solos)</small></span></label><label style="font-size:12px;font-weight:700">Mano de obra por visita ($)</label><input class="cpx-in" id="cpx-mf-mo" inputmode="numeric" placeholder="Vacío = tarifa general ($'+fmt(vm)+') o la de vecino" value="'+(MF.mo!=null&&MF.mo!==''?MF.mo:'')+'"><label style="font-size:12px;font-weight:700">Gastos por visita ($)</label><input class="cpx-in" id="cpx-mf-ga" inputmode="numeric" placeholder="0" value="'+(MF.gastos>0?MF.gastos:'')+'"><div style="font-size:11.5px;opacity:.7;margin:4px 0 8px">Tiempo: cada mantenimiento cuenta 30 min. El valor del servicio es el precio del cliente. Los químicos del Plus se configuran aparte.</div><div style="display:flex;gap:8px"><button class="cpx-btn g" id="cpx-mf0" style="flex:1">Quitar</button><button class="cpx-btn" id="cpx-mf1" style="flex:2">Listo</button></div>');
+  const sh=window.__cpxSheet('<h3>🔧 Datos fijos del mantenimiento</h3><div style="font-size:12px;opacity:.75;margin-bottom:8px">Se usan en <b>todos</b> los mantenimientos de este cliente, sin cargar nada cada semana. Si un día es distinto, lo cambiás en esa tarea.</div><label class="cpx-row" style="justify-content:flex-start;gap:10px;margin-bottom:6px"><input type="checkbox" id="cpx-mf-v" style="width:22px;height:22px;margin:0"'+(MF.vecino?' checked':'')+'><span><b>🏘 Mantenimiento vecino</b><br><small style="opacity:.75">Se paga $'+fmt(vp)+' en vez de $'+fmt(vm)+' (lo hacemos solos)</small></span></label><label style="font-size:12px;font-weight:700">Mano de obra por visita ($)</label><input class="cpx-in" id="cpx-mf-mo" inputmode="numeric" placeholder="Vacío = tarifa general ($'+fmt(vm)+') o la de vecino" value="'+(MF.mo!=null&&MF.mo!==''?MF.mo:'')+'"><label style="font-size:12px;font-weight:700">🧪 Valor fijo de químicos por visita ($)</label><input class="cpx-in" id="cpx-mf-q" inputmode="numeric" placeholder="Vacío = no suma nada" value="'+(MF.quim>0?MF.quim:'')+'"><div style="font-size:11px;opacity:.7;margin:2px 0 8px">Se suma solo al valor de cada mantenimiento (precio del cliente + químicos). Sirve para el Plus.</div><label style="font-size:12px;font-weight:700">Gastos por visita ($)</label><input class="cpx-in" id="cpx-mf-ga" inputmode="numeric" placeholder="0" value="'+(MF.gastos>0?MF.gastos:'')+'"><div style="font-size:11.5px;opacity:.7;margin:4px 0 8px">Tiempo: cada mantenimiento cuenta 30 min. El valor del servicio es el precio del cliente. Los químicos del Plus se configuran aparte.</div><div style="display:flex;gap:8px"><button class="cpx-btn g" id="cpx-mf0" style="flex:1">Quitar</button><button class="cpx-btn" id="cpx-mf1" style="flex:2">Listo</button></div>');
   const n=v=>{ v=String(v||'').trim().replace(',','.'); if(v==='') return null; const x=Number(v); return x>=0?x:NaN; };
   sh.querySelector('#cpx-mf0').onclick=()=>{ MF={}; pintarMF(); window.cpxCloseSheet(); };
-  sh.querySelector('#cpx-mf1').onclick=()=>{ const mo=n(sh.querySelector('#cpx-mf-mo').value), ga=n(sh.querySelector('#cpx-mf-ga').value); if(Number.isNaN(mo)||Number.isNaN(ga)){ toast('⚠ Revisá los números'); return; } MF={}; if(sh.querySelector('#cpx-mf-v').checked) MF.vecino=true; if(mo!=null) MF.mo=mo; if(ga>0) MF.gastos=ga; pintarMF(); window.cpxCloseSheet(); toast('🔧 Guardalo con el botón de guardar del cliente'); };
+  sh.querySelector('#cpx-mf1').onclick=()=>{ const mo=n(sh.querySelector('#cpx-mf-mo').value), ga=n(sh.querySelector('#cpx-mf-ga').value), qu=n(sh.querySelector('#cpx-mf-q').value); if(Number.isNaN(mo)||Number.isNaN(ga)||Number.isNaN(qu)){ toast('⚠ Revisá los números'); return; } MF={}; if(sh.querySelector('#cpx-mf-v').checked) MF.vecino=true; if(mo!=null) MF.mo=mo; if(ga>0) MF.gastos=ga; if(qu>0) MF.quim=qu; pintarMF(); window.cpxCloseSheet(); toast('🔧 Guardalo con el botón de guardar del cliente'); };
 }
 function pintar(){ pintarMF();
   const b=document.getElementById('cpx-pq-btn'), chk=document.getElementById('nc-plan-plus'); if(!b||!chk) return;
