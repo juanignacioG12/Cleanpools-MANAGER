@@ -2472,8 +2472,15 @@ function cpRepaintJobs(dateKey){
     if(currentUser?.rol==='empleado'&&typeof renderEmpleadoView==='function') renderEmpleadoView();
   },180);
 }
+// hora real (minutos desde medianoche) en que se completó cada tarea de hoy: sirve para correr las horas de llegada si hubo demora
+let _doneAt={};
+try{ _doneAt=JSON.parse(localStorage.getItem('cp_doneat_v1')||'{}')||{}; }catch(e){ _doneAt={}; }
+function cpDoneKey(e,dateKey){ return dateKey+'|'+(e.supabase_id||('c'+e.clientId+'@'+(e.time||''))); }
+function cpNowMin(){ const d=new Date(); return d.getHours()*60+d.getMinutes(); }
 function cpSetStatus(e,dateKey,status){
   if(!e||e.status===status) return;
+  try{ if(dateKey===TODAY_KEY){ const k=cpDoneKey(e,dateKey); if(status==='done') _doneAt[k]=cpNowMin(); else delete _doneAt[k];
+      const ks=Object.keys(_doneAt); if(ks.length>200) ks.sort().slice(0,ks.length-200).forEach(x=>delete _doneAt[x]); localStorage.setItem('cp_doneat_v1',JSON.stringify(_doneAt)); } }catch(_){}
   e.status=status;
   const idx=(schedule[dateKey]||[]).indexOf(e);
   if(e.supabase_id){
@@ -3127,13 +3134,22 @@ function routeEtas(jobs){
   const base=baseLocation||ZONE_CENTERS['Capital'], basePt=[base.lat||base[0],base.lng||base[1]];
   const [hh,mm]=cpRouteStart().split(':').map(Number); let t=hh*60+mm, prev=basePt;
   let lastArr=t, lastEnd=t;
-  return jobs.map((j,i)=>{
-    const cl=j.client;
+  // EN VIVO (solo hoy): si una pileta se demora y todavía no está completada, las horas de abajo se corren
+  const vivo=(routeDate===TODAY_KEY), ahora=cpNowMin(); let enCurso=false, demora=0;
+  const out=jobs.map((j,i)=>{
+    const cl=j.client, hecha=j.status==='done';
     if(cpIsFollower(jobs,i)){ const a=lastArr; lastEnd=Math.max(lastEnd,a+visitMinutes(cl,j)); t=lastEnd; return a; }   // mismo horario que el anterior
     if(validCoord(cl.lat,cl.lng)){ const pt=[cl.lat,cl.lng]; t+=window.cpTravelMin?cpTravelMin(prev,pt):Math.round(haversineKm(prev,pt)*1.35/32*60); prev=pt; }
     else t+=10;
-    const arr=t; t+=visitMinutes(cl,j); lastArr=arr; lastEnd=t; return arr;
+    const arr=t; t+=visitMinutes(cl,j);
+    if(vivo){
+      if(hecha){ const d=_doneAt[cpDoneKey(j,routeDate)]; if(d!=null&&d>t){ demora+=d-t; t=d; } }   // terminó más tarde de lo previsto: se arrastra
+      else if(!enCurso){ enCurso=true; if(ahora>arr&&ahora>t){ demora+=ahora-t; t=ahora; } }          // la que está en curso y ya se pasó de su tiempo: termina como pronto "ahora"
+    }
+    lastArr=arr; lastEnd=t; return arr;
   });
+  window._cpEtaDemora=demora;
+  return out;
 }
 let waSent={};
 try{ waSent=JSON.parse(localStorage.getItem('cp_wa_sent_v1')||'{}')||{}; }catch(e){ waSent={}; }
@@ -12230,6 +12246,40 @@ window.cpxMerge=function(a,b){
 };
 // el botón viejo del panel de clientes juntaba solo en este teléfono y sin avisar: ahora abre la revisión
 window.runDeduplication=function(){ try{ cpxDupList(); }catch(e){ toast('⚠ No se pudo abrir la revisión'); } };
+})();
+
+</script>
+<script id="mejoras22">
+/* ═══ Recorrido en vivo: las horas de llegada se corren solas si te demorás (el cálculo está en routeEtas) ═══ */
+(function(){
+'use strict';
+function banner(){
+  try{
+    const host=document.getElementById('recorrido-stops'); if(!host) return;
+    let b=document.getElementById('cpx-demora'); const d=Math.round(window._cpEtaDemora||0);
+    const on=routeDate===TODAY_KEY&&d>=5;
+    if(!on){ if(b) b.remove(); return; }
+    if(!b){ b=document.createElement('div'); b.id='cpx-demora'; b.style.cssText='margin:0 2px 8px;padding:8px 10px;border-radius:10px;font-size:12px;font-weight:700;background:rgba(224,138,0,.15);color:#e08a00;border:1px solid rgba(224,138,0,.35)'; host.parentNode.insertBefore(b,host); }
+    b.textContent='⏱ Venís con '+d+' min de demora: las horas de llegada de abajo ya están corridas.';
+  }catch(e){}
+}
+const _rr=window.renderRoute;
+if(typeof _rr==='function') window.renderRoute=function(){ const r=_rr.apply(this,arguments); banner(); return r; };
+// cada minuto, si estás mirando el recorrido de hoy, se actualiza solo cuando cambia alguna hora
+let _sig='';
+setInterval(()=>{
+  try{
+    if(document.hidden||routeDate!==TODAY_KEY) return;
+    const pg=document.getElementById('pg-ruta'); if(!pg||!pg.classList.contains('active')) return;
+    if(!_recorridoJobs||!_recorridoJobs.length) return;
+    if(document.querySelector('.dragging,.drag-ghost,.cpx-sh.open')) return;   // no tocar mientras se arrastra o hay una hoja abierta
+    const sig=routeEtas(_recorridoJobs).join(',');
+    if(_sig&&sig!==_sig) renderRoute();
+    _sig=sig;
+  }catch(e){}
+},60000);
+// al volver a la app (desbloquear el teléfono) se recalcula ya
+document.addEventListener('visibilitychange',()=>{ try{ if(!document.hidden&&routeDate===TODAY_KEY){ const pg=document.getElementById('pg-ruta'); if(pg&&pg.classList.contains('active')&&_recorridoJobs&&_recorridoJobs.length) renderRoute(); } }catch(e){} });
 })();
 
 </script>
