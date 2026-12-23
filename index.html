@@ -10829,6 +10829,7 @@ function why(a,b){
   if(distM(a,b)<=15){ const A=new Set(toks(a.n)); if(toks(b.n).some(t=>A.has(t))) out.push('misma ubicación y apellido/nombre en común'); }
   return out.join(' · ');
 }
+window.cpxWhy=why;
 const live=()=>clients.filter(c=>!c.deleted);
 window.cpxSimilares=function(cand,excludeId){
   return live().filter(c=>String(c.id)!==String(excludeId||'')).map(c=>({c,w:why(cand,c)})).filter(x=>x.w);
@@ -10854,8 +10855,9 @@ window.cpxDupList=function(){
   const L=live(), pairs=[];
   for(let i=0;i<L.length;i++) for(let j=i+1;j<L.length;j++){ const w=why(L[i],L[j]); if(w) pairs.push([L[i],L[j],w]); }
   const row=c=>`<div style="flex:1;min-width:0"><b>${E(c.n)}</b><div style="font-size:11px;opacity:.7">${E([c.phone,c.zone,c.address&&c.address!==c.zone?c.address:''].filter(Boolean).join(' · '))}</div></div>`;
-  window.__cpxSheet(`<h3>🧬 Posibles duplicados</h3><div style="font-size:11px;opacity:.7;margin-bottom:8px">Solo avisa: nada se borra ni se junta solo. Si es el mismo cliente, borrá el sobrante desde su ficha. (Vecinos distintos con el mismo apellido pueden aparecer.)</div>`
-   +(pairs.length?pairs.slice(0,40).map(p=>`<div class="cpx-sr" style="display:block"><div style="font-size:11px;color:#e08a00;font-weight:700;margin-bottom:4px">${E(p[2])}</div><div style="display:flex;gap:10px">${row(p[0])}${row(p[1])}</div></div>`).join('')+(pairs.length>40?`<div style="font-size:11px;opacity:.7;padding:6px">…y ${pairs.length-40} más</div>`:''):'<div style="padding:14px;text-align:center">✅ No se encontraron duplicados</div>'));
+  const sh=window.__cpxSheet(`<h3>🧬 Posibles duplicados</h3><div style="font-size:11px;opacity:.7;margin-bottom:8px">Nada se junta solo. Si es el mismo cliente, tocá <b>Juntar</b>: conservás uno, se le pasan las visitas y los datos que falten, y el otro va a la papelera. (Vecinos distintos con el mismo apellido pueden aparecer.)</div>`
+   +(pairs.length?pairs.slice(0,40).map(p=>`<div class="cpx-sr" style="display:block"><div style="font-size:11px;color:#e08a00;font-weight:700;margin-bottom:4px">${E(p[2])}</div><div style="display:flex;gap:10px">${row(p[0])}${row(p[1])}</div><button class="cpx-btn g" data-j="${pairs.indexOf(p)}" style="width:100%;margin-top:6px">🔗 Juntar estos dos</button></div>`).join('')+(pairs.length>40?`<div style="font-size:11px;opacity:.7;padding:6px">…y ${pairs.length-40} más</div>`:''):'<div style="padding:14px;text-align:center">✅ No se encontraron duplicados</div>'));
+  sh.querySelectorAll('[data-j]').forEach(b=>b.onclick=()=>{ const p=pairs[+b.dataset.j]; if(window.cpxMerge) cpxMerge(p[0],p[1]); });
 };
 const _menu=window.showUserMenu;
 if(typeof _menu==='function') window.showUserMenu=function(){
@@ -12112,6 +12114,97 @@ window.cpPlanRead=function(prev){
   try{ const s=document.getElementById('cpx-medio-s'); if(s){ if(s.value) out.medioPago=s.value; else delete out.medioPago; } }catch(e){}
   return out;
 };
+})();
+
+</script>
+<script id="mejoras21">
+/* ═══ Juntar clientes duplicados: se conserva uno, se le pasan las visitas y los datos que falten; el otro va a la papelera (con deshacer) ═══ */
+(function(){
+'use strict';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const nTrab=c=>{ let n=0; Object.keys(schedule).forEach(k=>(schedule[k]||[]).forEach(e=>{ if(e.clientId===c.id) n++; })); return n; };
+const dirOk=c=>c.address&&c.address!==c.zone;
+const score=c=>(c.supabase_id?100:0)+(validCoord(c.lat,c.lng)?20:0)+(c.phone?5:0)+(dirOk(c)?5:0)+(c.plan&&Object.keys(c.plan).length?5:0)+Math.min(nTrab(c),50)/10;
+// qué se copia del que sobra al que queda (solo lo que al principal le falta)
+function plan(W,L){
+  const add=[];
+  if(!W.phone&&L.phone) add.push('teléfono');
+  if(!dirOk(W)&&dirOk(L)) add.push('dirección');
+  if(!W.zone&&L.zone) add.push('zona');
+  if(!validCoord(W.lat,W.lng)&&validCoord(L.lat,L.lng)) add.push('ubicación en el mapa');
+  if(!(W.price>0)&&L.price>0) add.push('precio');
+  if(L.notes&&L.notes!==W.notes) add.push('notas');
+  const sv=new Set(W.servicios||[]); if((L.servicios||[]).some(s=>!sv.has(s))) add.push('servicios');
+  const lp=L.plan||{}, wp=W.plan||{}; if(Object.keys(lp).some(k=>wp[k]==null)) add.push('datos del plan');
+  if((!W.pileta||!(+W.pileta.largo>0))&&L.pileta&&+L.pileta.largo>0) add.push('medidas de la pileta');
+  return add;
+}
+function aplicar(W,L){
+  if(!W.phone&&L.phone) W.phone=L.phone;
+  if(!dirOk(W)&&dirOk(L)) W.address=L.address;
+  if(!W.zone&&L.zone) W.zone=L.zone;
+  if(!validCoord(W.lat,W.lng)&&validCoord(L.lat,L.lng)){ W.lat=L.lat; W.lng=L.lng; if(!W.googleMapsUrl&&L.googleMapsUrl) W.googleMapsUrl=L.googleMapsUrl; }
+  if(!(W.price>0)&&L.price>0) W.price=L.price;
+  if(L.notes&&L.notes!==W.notes) W.notes=[W.notes,L.notes].filter(Boolean).join(' · ');
+  W.servicios=[...new Set([...(W.servicios||[]),...(L.servicios||[])])];
+  W.plan=Object.assign({},L.plan||{},W.plan||{});
+  if((!W.pileta||!(+W.pileta.largo>0))&&L.pileta&&+L.pileta.largo>0) W.pileta=Object.assign({},L.pileta);
+  if(W.status!=='activo'&&L.status==='activo') W.status='activo';
+}
+const snap=c=>JSON.parse(JSON.stringify(c));
+async function hacer(W,L){
+  const prevW=snap(W), prevL=snap(L), movidos=[]; let idsNube=[];
+  aplicar(W,L);
+  Object.keys(schedule).forEach(k=>(schedule[k]||[]).forEach(e=>{ if(e.clientId===L.id){ e.clientId=W.id; movidos.push(e); } }));
+  L.deleted=true; W._edited=true;
+  dbSave(); try{ filterClients(); }catch(_){} try{ if(mapInit) renderMarkers(clients.filter(c=>!c.deleted)); }catch(_){}
+  let nube='ok';
+  if(L.supabase_id&&W.supabase_id){
+    try{
+      const {data,error}=await sb.from('trabajos').update({cliente_id:W.supabase_id}).eq('cliente_id',L.supabase_id).select('id'); if(error) throw error; idsNube=(data||[]).map(x=>x.id);
+      try{ const pl=await sb.from('precios_clientes').select('cliente_id,precio').in('cliente_id',[L.supabase_id,W.supabase_id]); const rows=pl.data||[];
+        const pw=rows.find(r=>r.cliente_id===W.supabase_id), pL=rows.find(r=>r.cliente_id===L.supabase_id);
+        if(pL&&!pw) await sb.from('precios_clientes').update({cliente_id:W.supabase_id}).eq('cliente_id',L.supabase_id);
+        else if(pL) await sb.from('precios_clientes').delete().eq('cliente_id',L.supabase_id); }catch(_){}
+      await saveClienteToSupabase(W);
+      const r2=await sb.from('clientes').update({deleted:true}).eq('id',L.supabase_id); if(r2.error) throw r2.error;
+    }catch(e){ console.warn('[juntar]',e); nube='fallo'; }
+  } else if(L.supabase_id&&!W.supabase_id){ nube='fallo'; }
+  const deshacer=async()=>{
+    Object.assign(W,prevW); Object.assign(L,prevL);
+    movidos.forEach(e=>{ e.clientId=L.id; });
+    dbSave(); try{ filterClients(); }catch(_){} try{ if(mapInit) renderMarkers(clients.filter(c=>!c.deleted)); }catch(_){}
+    try{ if(idsNube.length) await sb.from('trabajos').update({cliente_id:L.supabase_id}).in('id',idsNube);
+      if(L.supabase_id) await sb.from('clientes').update({deleted:false}).eq('id',L.supabase_id);
+      if(W.supabase_id) await saveClienteToSupabase(W); }catch(e){ toast('⚠ Se deshizo acá, pero no se pudo subir a la nube'); return; }
+    toast('↩ Clientes separados otra vez');
+  };
+  return {movidos:movidos.length,nube,deshacer};
+}
+window.cpxMerge=function(a,b){
+  if(!admin()){ toast('⚠ Solo el administrador puede juntar clientes'); return; }
+  let W=score(a)>=score(b)?a:b, L=W===a?b:a;
+  const draw=()=>{
+    const add=plan(W,L), mv=nTrab(L);
+    const card=(c,isW)=>`<label class="cpx-sr" style="display:flex;gap:8px;align-items:flex-start;${isW?'border-color:var(--accent,#2aa);':''}"><input type="radio" name="mg" value="${c.id}" ${isW?'checked':''} style="margin-top:3px;width:20px;height:20px"><div style="flex:1;min-width:0"><b>${E(c.n)}</b><small>${E([c.phone,c.zone,dirOk(c)?c.address:''].filter(Boolean).join(' · ')||'sin datos')}<br>${nTrab(c)} visita${nTrab(c)===1?'':'s'}${validCoord(c.lat,c.lng)?' · con ubicación':''}${c.supabase_id?'':' · sin subir a la nube'}</small></div></label>`;
+    const sh=window.__cpxSheet(`<h3>🔗 Juntar clientes</h3><div style="font-size:12px;opacity:.75;margin-bottom:6px">Elegí cuál <b>se queda</b>. Al otro se lo manda a la papelera.</div>${card(W,true)}${card(L,false)}
+      <div style="font-size:12px;margin:8px 2px"><b>Se hace:</b><br>• Las <b>${mv}</b> visita${mv===1?'':'s'} de «${E(L.n)}» pasan a «${E(W.n)}»<br>${add.length?'• Se completa con lo que le falta: '+add.join(', ')+'<br>':''}• «${E(L.n)}» va a la papelera (se puede recuperar)</div>
+      ${(!W.supabase_id&&L.supabase_id)?'<div style="font-size:12px;color:#d33;margin:4px 2px">⚠ El que querés conservar todavía no se subió a la nube. Conviene conservar el otro.</div>':''}
+      <div style="display:flex;gap:8px"><button class="cpx-btn g" id="mg0" style="flex:1">Cancelar</button><button class="cpx-btn" id="mg1" style="flex:2">🔗 Juntar</button></div>`);
+    sh.querySelectorAll('[name=mg]').forEach(r=>r.onchange=()=>{ if(+r.value!==W.id){ const t=W; W=L; L=t; draw(); } });
+    sh.querySelector('#mg0').onclick=()=>window.cpxCloseSheet();
+    sh.querySelector('#mg1').onclick=async()=>{ const bt=sh.querySelector('#mg1'); bt.disabled=true; bt.textContent='Juntando…';
+      const r=await hacer(W,L); window.cpxCloseSheet();
+      if(r.nube==='fallo') toast('⚠ Se juntaron acá, pero no se pudo subir todo a la nube. Revisá la conexión y repetilo si hace falta');
+      cpSnack('🔗 '+L.n+' se juntó con '+W.n+' ('+r.movidos+' visitas pasadas)','Deshacer',r.deshacer);
+      setTimeout(()=>{ try{ cpxDupList(); }catch(_){} },300);
+    };
+  };
+  draw();
+};
+// el botón viejo del panel de clientes juntaba solo en este teléfono y sin avisar: ahora abre la revisión
+window.runDeduplication=function(){ try{ cpxDupList(); }catch(e){ toast('⚠ No se pudo abrir la revisión'); } };
 })();
 
 </script>
