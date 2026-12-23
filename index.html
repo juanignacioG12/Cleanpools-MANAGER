@@ -11142,9 +11142,9 @@ function pendientes(){
 }
 const MED={efectivo:'💵 Efectivo',transferencia:'🏦 Transf.'};
 const medDe=c=>(c&&c.plan&&c.plan.medioPago)||'';
-function setPaid(it,val,medio){
+function setPaid(it,val,medio,fecha){
   const e=it.e, ci=Object.assign({},e.cierre||{});
-  if(val){ ci.cobrado=true; ci.cobradoFecha=TODAY_KEY; if(medio) ci.medioPago=medio; } else { delete ci.cobrado; delete ci.cobradoFecha; delete ci.medioPago; }
+  if(val){ ci.cobrado=true; ci.cobradoFecha=fecha||TODAY_KEY; if(medio) ci.medioPago=medio; } else { delete ci.cobrado; delete ci.cobradoFecha; delete ci.medioPago; }
   e.cierre=Object.keys(ci).length?ci:null; dbSave();
   if(e.supabase_id) saveTrabajoToSupabase(e,it.d).catch(()=>toast('⚠ Se guardó acá, pero no se pudo subir a la nube todavía'));
 }
@@ -11160,12 +11160,14 @@ window.cpxCobros=function(){
     const sh=window.__cpxSheet(`<h3>💵 Cobranzas</h3>
       <div style="font-size:15px;font-weight:800;margin:2px 0 4px">${$(tot)} <span style="font-size:12px;font-weight:600;opacity:.7">pendiente · ${n} visita${n===1?'':'s'} · ${L.length} cliente${L.length===1?'':'s'}</span></div>
       <div class="cpx-row"><span style="font-size:12px">Contar visitas hechas desde</span><input type="date" class="cpx-sel" id="cpx-cd" value="${desde()}"></div>
+      ${L.length?`<button class="cpx-btn g" id="cpx-todo" style="width:100%;margin-bottom:6px">✓ Ya cobré todo esto (${n} visita${n===1?'':'s'} · ${$(tot)})</button><div style="font-size:11px;opacity:.65;margin:0 2px 8px">Las marca cobradas con la fecha de cada visita y la forma de pago habitual de cada cliente (efectivo si no tiene). Se puede deshacer.</div>`:''}
       <div style="font-size:11px;opacity:.65;margin:-2px 2px 8px">Lo anterior a esa fecha se da por cobrado. Una visita cuenta como pendiente apenas la marcás completada.</div>
       <div id="cpx-cl">${L.length?L.map((x,i)=>`<details class="cpx-sr" style="display:block"><summary style="cursor:pointer;list-style:none"><b>${E(x.c.n)}</b> · <b>${$(x.tot)}</b><small>${x.v.length} visita${x.v.length>1?'s':''} · la más vieja hace ${days(x.v[0].d)} días</small></summary>
         <div style="margin-top:6px">${x.v.map((v,k)=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:12px"><span>${E(v.d.split('-').reverse().join('/'))} · ${$(v.m)}</span><span style="display:flex;gap:4px">${['efectivo','transferencia'].map(md=>`<button class="cpx-btn${medDe(x.c)===md?'':' g'}" data-one="${i}:${k}:${md}" style="padding:4px 8px;font-size:11px">${MED[md]}</button>`).join('')}</span></div>`).join('')}
         <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">${['efectivo','transferencia'].map(md=>`<button class="cpx-btn${medDe(x.c)===md?'':' g'}" data-all="${i}:${md}" style="flex:1;font-size:11px">✓ Todo ${MED[md]}</button>`).join('')}<button class="cpx-btn g" data-wa="${i}" style="flex:1 1 100%">💬 Recordar</button></div></div></details>`).join(''):'<div style="padding:16px;text-align:center">✅ No hay cobros pendientes</div>'}</div>`);
     sh.querySelector('#cpx-cd').onchange=e=>{ try{ localStorage.setItem(KD,e.target.value||TODAY_KEY); }catch(_){} draw(); };
     const undo=(its,msg)=>cpSnack(msg,'Deshacer',()=>{ its.forEach(it=>setPaid(it,false)); toast('↩ Vuelve a pendiente'); try{ renderFinanzas&&0; }catch(_){} });
+    const bt=sh.querySelector('#cpx-todo'); if(bt) bt.onclick=()=>{ const its=[]; L.forEach(x=>x.v.forEach(v=>{ its.push(v); setPaid(v,true,medDe(x.c)||'efectivo',v.d); })); undo(its,its.length+' visitas marcadas como cobradas'); draw(); };
     sh.querySelectorAll('[data-one]').forEach(b=>b.onclick=()=>{ const [i0,k0,md]=b.dataset.one.split(':'), i=+i0, k=+k0, it=L[i].v[k]; setPaid(it,true,md); undo([it],'Cobrado '+$(it.m)); draw(); });
     sh.querySelectorAll('[data-all]').forEach(b=>b.onclick=()=>{ const [a0,md]=b.dataset.all.split(':'), x=L[+a0]; x.v.forEach(it=>setPaid(it,true,md)); undo(x.v,x.c.n+' · '+$(x.tot)+' cobrado'); draw(); });
     sh.querySelectorAll('[data-wa]').forEach(b=>b.onclick=()=>{ const x=L[+b.dataset.wa]; wa(x.c,x.v,x.tot); });
@@ -12071,7 +12073,7 @@ window.cpxMobills=function(){
       if(!r.rows.length){ st.innerHTML=aviso+'⚠ No hay movimientos en ese período'+(r.sinCobrar?' ('+r.sinCobrar+' trabajos completados sin cobrar: desmarcá "Solo lo que ya cobré" para incluirlos)':'')+'.'; btn.disabled=false; return; }
       const blob=cpxXlsxBuild([{name:'Transacciones',cols:['FECHA','DESCRIPCIÓN','VALOR','CUENTA','CATEGORÍA'],rows:r.rows,widths:[12,40,12,18,18]}]), fname='Mobills-CleanPools-'+from+'_a_'+to+'.xlsx';
       const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=fname; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },60000);
-      st.innerHTML=aviso+'✅ <b>'+r.nIng+'</b> ingresos ('+money(r.tIng)+')'+(opt.sueldos?' · <b>'+r.nGas+'</b> pago'+(r.nGas===1?'':'s')+' de sueldo ('+money(r.tGas)+')':'')+(r.nTr?'<br>'+r.nTr+' por transferencia.':'')+(r.sinTr?'<br>⚠ Hay transferencias pero no pusiste cuenta de transferencias: fueron a la de efectivo.':'')+(r.sinCobrar?'<br>'+r.sinCobrar+' completados sin cobrar quedaron afuera.':'')+'<br><small>Importalo en Mobills y revisá antes de confirmar.</small>';
+      st.innerHTML=aviso+'✅ <b>'+r.nIng+'</b> ingresos ('+money(r.tIng)+')'+(opt.sueldos?' · <b>'+r.nGas+'</b> pago'+(r.nGas===1?'':'s')+' de sueldo ('+money(r.tGas)+')':'')+(r.nTr?'<br>'+r.nTr+' por transferencia.':'')+(r.sinTr?'<br>⚠ Hay transferencias pero no pusiste cuenta de transferencias: fueron a la de efectivo.':'')+(r.sinCobrar?'<br>⚠ '+r.sinCobrar+' completados <b>sin marcar como cobrados</b> quedaron afuera. Si ya los cobraste: abrí 💵 Cobranzas y tocá “Ya cobré todo esto”, o destildá “Solo lo que ya cobré”.':'')+'<br><small>Importalo en Mobills y revisá antes de confirmar.</small>';
       try{ const f=new File([blob],fname,{type:blob.type}); if(navigator.canShare&&navigator.canShare({files:[f]})&&!sh.querySelector('#mb-sh')){ const b2=document.createElement('button'); b2.className='cpx-btn g'; b2.id='mb-sh'; b2.style.cssText='width:100%;margin-top:8px'; b2.textContent='📤 Compartir / guardar en…'; b2.onclick=()=>navigator.share({files:[f],title:fname}).catch(()=>{}); st.after(b2); } }catch(_){}
     }catch(e){ console.warn('[mobills]',e); st.textContent='⚠ No se pudo generar: '+(e.message||e); }
     btn.disabled=false;
