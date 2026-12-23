@@ -2551,6 +2551,7 @@ function showClientHistory(clientId){
   { const ini=(cl.plan&&cl.plan.inicio)||{}, fd=f=>f?(' ('+f.slice(8,10)+'/'+f.slice(5,7)+'/'+f.slice(0,4)+')'):'';
     if(ini.limpieza&&ini.limpieza.done) info.push('🧼 Limpieza de inicio realizada'+fd(ini.limpieza.fecha));
     if(ini.filtro&&ini.filtro.done) info.push('🔧 Cambio de filtro realizado'+fd(ini.filtro.fecha)); }
+  { const mp=cl.plan&&cl.plan.medioPago; if(mp&&isAdminUser()) info.push(mp==='transferencia'?'🏦 Paga por transferencia':'💵 Paga en efectivo'); }
   if(cl.notes)    info.push('📝 '+cl.notes);
   document.getElementById('hist-client-info').innerHTML = info.join('<br>');
 
