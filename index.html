@@ -3132,23 +3132,40 @@ function cpToggleJuntos(i,src){
 }
 function routeEtas(jobs){
   const base=baseLocation||ZONE_CENTERS['Capital'], basePt=[base.lat||base[0],base.lng||base[1]];
-  const [hh,mm]=cpRouteStart().split(':').map(Number); let t=hh*60+mm, prev=basePt;
-  let lastArr=t, lastEnd=t;
-  // EN VIVO (solo hoy): si una pileta se demora y todavía no está completada, las horas de abajo se corren
-  const vivo=(routeDate===TODAY_KEY), ahora=cpNowMin(); let enCurso=false, demora=0;
-  const out=jobs.map((j,i)=>{
-    const cl=j.client, hecha=j.status==='done';
-    if(cpIsFollower(jobs,i)){ const a=lastArr; lastEnd=Math.max(lastEnd,a+visitMinutes(cl,j)); t=lastEnd; return a; }   // mismo horario que el anterior
-    if(validCoord(cl.lat,cl.lng)){ const pt=[cl.lat,cl.lng]; t+=window.cpTravelMin?cpTravelMin(prev,pt):Math.round(haversineKm(prev,pt)*1.35/32*60); prev=pt; }
-    else t+=10;
-    const arr=t; t+=visitMinutes(cl,j);
-    if(vivo){
-      if(hecha){ const d=_doneAt[cpDoneKey(j,routeDate)]; if(d!=null&&d>t){ demora+=d-t; t=d; } }   // terminó más tarde de lo previsto: se arrastra
-      else if(!enCurso){ enCurso=true; if(ahora>arr&&ahora>t){ demora+=ahora-t; t=ahora; } }          // la que está en curso y ya se pasó de su tiempo: termina como pronto "ahora"
-    }
-    lastArr=arr; lastEnd=t; return arr;
+  const [hh,mm]=cpRouteStart().split(':').map(Number), t0=hh*60+mm;
+  const trav=(a,cl)=>validCoord(cl.lat,cl.lng)?(window.cpTravelMin?cpTravelMin(a,[cl.lat,cl.lng]):Math.round(haversineKm(a,[cl.lat,cl.lng])*1.35/32*60)):10;
+  // 1) horario PLANEADO, en el orden en que están (los que van juntos salen a la misma hora)
+  let t=t0, prev=basePt, lastArr=t, lastEnd=t;
+  const plan=jobs.map((j,i)=>{
+    const cl=j.client;
+    if(cpIsFollower(jobs,i)){ const a=lastArr; lastEnd=Math.max(lastEnd,a+visitMinutes(cl,j)); t=lastEnd; return a; }
+    t+=trav(prev,cl); if(validCoord(cl.lat,cl.lng)) prev=[cl.lat,cl.lng];
+    const arr=t; t+=visitMinutes(cl,j); lastArr=arr; lastEnd=t; return arr;
   });
-  window._cpEtaDemora=demora;
+  window._cpEtaDemora=0;
+  // 2) EN VIVO (solo hoy): lo que ya completaste cuenta. Las paradas pendientes arrancan desde donde y cuando terminaste la última hecha,
+  //    y si la que está en curso se demora (no la completaste y ya pasó su tiempo), todas las de abajo se corren.
+  if(routeDate!==TODAY_KEY) return plan;
+  const done=jobs.map((j,i)=>j.status==='done'?i:-1).filter(i=>i>=0), pend=jobs.map((j,i)=>j.status==='done'?-1:i).filter(i=>i>=0);
+  if(!done.length||!pend.length) { if(pend.length&&!done.length){ // nada completado todavía: solo corre si la primera ya se pasó
+      const f=pend[0], fin=plan[f]+visitMinutes(jobs[f].client,jobs[f]), ah=cpNowMin(); if(ah>plan[f]&&ah>fin){ const d=ah-fin; window._cpEtaDemora=d; return plan.map((a,i)=>i>f?a+d:a); } }
+    return plan; }
+  const ahora=cpNowMin();
+  // dónde y cuándo terminé lo último
+  let clock=null, pos=basePt, lastDoneIdx=-1;
+  done.forEach(i=>{ const d=_doneAt[cpDoneKey(jobs[i],routeDate)]; if(d!=null&&(clock==null||d>=clock)){ clock=d; lastDoneIdx=i; } });
+  if(clock==null){ let tt=t0, pv=basePt; done.forEach(i=>{ const cl=jobs[i].client; tt+=trav(pv,cl)+visitMinutes(cl,jobs[i]); if(validCoord(cl.lat,cl.lng)) pv=[cl.lat,cl.lng]; }); clock=tt; lastDoneIdx=done[done.length-1]; }
+  { const cl=jobs[lastDoneIdx].client; if(validCoord(cl.lat,cl.lng)) pos=[cl.lat,cl.lng]; }
+  const out=plan.slice(); let tt=clock, pv=pos, lA=tt, lE=tt, primera=true, atraso=0;
+  pend.forEach(i=>{
+    const cl=jobs[i].client;
+    if(cpIsFollower(jobs,i)&&out[i-1]!=null&&jobs[i-1].status!=='done'){ out[i]=lA; lE=Math.max(lE,lA+visitMinutes(cl,jobs[i])); tt=lE; return; }
+    tt+=trav(pv,cl); if(validCoord(cl.lat,cl.lng)) pv=[cl.lat,cl.lng];
+    const arr=tt; out[i]=arr; tt+=visitMinutes(cl,jobs[i]);
+    if(primera){ primera=false; if(ahora>arr&&ahora>tt){ atraso=ahora-tt; tt=ahora; } }   // la que está en curso y ya se pasó de su tiempo
+    lA=arr; lE=tt;
+  });
+  window._cpEtaDemora=Math.max(0,...pend.map(i=>out[i]-plan[i]));   // cuánto se corrió la peor parada respecto de lo planeado
   return out;
 }
 let waSent={};
