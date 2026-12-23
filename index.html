@@ -11973,5 +11973,95 @@ window.cpPlanRead=function(prev){
 })();
 
 </script>
+<script id="mejoras19">
+/* ═══ Exportar a Mobills Finanzas: planilla con el formato que pide su importador (FECHA, DESCRIPCIÓN, VALOR, CUENTA, CATEGORÍA) ═══ */
+(function(){
+'use strict';
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+const KEY='cpx_mobills_cfg';
+const cfgGet=()=>{ try{ return Object.assign({cuenta:'',catIng:'Servicios',catGas:'Gastos'},JSON.parse(localStorage.getItem(KEY)||'{}')); }catch(e){ return {cuenta:'',catIng:'Servicios',catGas:'Gastos'}; } };
+const cfgSet=o=>{ try{ localStorage.setItem(KEY,JSON.stringify(o)); }catch(e){} };
+const dmy=k=>k.slice(8,10)+'/'+k.slice(5,7)+'/'+k.slice(0,4);
+const dk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const NOM={mant:'Mantenimiento',limpieza:'Limpieza',bomba:'Arreglo de bomba',filtro:'Cambio de filtro',otro:'Trabajo puntual'};
+
+// filas para Mobills: ingresos (+) y, si se pide, gastos (−). Fecha de cobro si existe; si no, la de la visita.
+window.cpxMobillsRows=function(from,to,opt){
+  const desde=(()=>{ try{ return localStorage.getItem('cpx_cob_desde')||TODAY_KEY; }catch(e){ return TODAY_KEY; } })();
+  let infMap=new Map(); try{ infRows(from,to).forEach(r=>infMap.set(r.e,r)); }catch(e){}
+  const rows=[]; let nIng=0,nGas=0,tIng=0,tGas=0,sinCobrar=0;
+  Object.keys(schedule).sort().forEach(k=>{
+    (schedule[k]||[]).forEach(e=>{
+      if(e.status!=='done') return;
+      const c=getClientById(e.clientId); if(!c||c.deleted) return;
+      const ci=e.cierre||{}, cobrado=!!(ci.cobrado||k<desde), f=(cobrado&&ci.cobradoFecha)||k;
+      let tipo='mant'; try{ tipo=infTipo(e,c); }catch(_){}
+      if(e.tipo==='puntual'&&tipo==='mant') tipo='otro';
+      const desc=(NOM[tipo]||'Trabajo')+' - '+c.n;
+      let valor=0; try{ valor=jobIncome(e,c)||0; }catch(_){ valor=e.price??c.price??0; }
+      if(opt.soloCobrado&&!cobrado){ if(valor>0) sinCobrar++; }
+      else if(f>=from&&f<=to&&valor>0){ rows.push({f,a:[dmy(f),desc,{v:Math.round(valor*100)/100,t:'n'},opt.cuenta,opt.catIng]}); nIng++; tIng+=valor; }
+      if(opt.gastos&&k>=from&&k<=to){ const r=infMap.get(e); const g=r?((r.mo||0)+(r.gastos||0)+(r.acidoCosto||0)):0;
+        if(g>0){ rows.push({f:k,a:[dmy(k),'Costo '+(NOM[tipo]||'trabajo').toLowerCase()+' - '+c.n,{v:-Math.round(g*100)/100,t:'n'},opt.cuenta,opt.catGas]}); nGas++; tGas+=g; } }
+    });
+  });
+  rows.sort((x,y)=>x.f<y.f?-1:x.f>y.f?1:0);
+  return {rows:rows.map(r=>r.a),nIng,nGas,tIng,tGas,sinCobrar};
+};
+
+window.cpxMobills=function(){
+  if(!admin()){ toast('⚠ Solo el administrador puede exportar'); return; }
+  const cfg=cfgGet(), hoy=new Date(), d0=dk(new Date(hoy.getFullYear(),hoy.getMonth(),1));
+  const money=n=>'$'+Math.round(n).toLocaleString('es-AR');
+  const sh=window.__cpxSheet('<h3>💰 Exportar a Mobills Finanzas</h3><div style="font-size:12px;opacity:.75;margin-bottom:8px">Genera un Excel con el formato del importador de Mobills (fecha, descripción, valor, cuenta, categoría). Después lo importás en Mobills desde <b>Más → Gestionar → Importar datos → Transacciones</b>.</div>'
+    +'<div class="cpx-row"><span>Desde</span><input type="date" class="cpx-in" id="mb-d" style="width:auto" value="'+d0+'"></div><div class="cpx-row"><span>Hasta</span><input type="date" class="cpx-in" id="mb-h" style="width:auto" value="'+TODAY_KEY+'"></div>'
+    +'<label style="font-size:12px;font-weight:700">Cuenta de Mobills (tal cual se llama allá)</label><input class="cpx-in" id="mb-c" placeholder="Ej: Efectivo, Banco, Mercado Pago" value="'+(cfg.cuenta||'').replace(/"/g,'&quot;')+'">'
+    +'<label style="font-size:12px;font-weight:700">Categoría de ingresos</label><input class="cpx-in" id="mb-ci" value="'+(cfg.catIng||'').replace(/"/g,'&quot;')+'">'
+    +'<label class="cpx-row" style="justify-content:flex-start;gap:10px"><input type="checkbox" id="mb-sc" checked style="width:22px;height:22px;margin:0"><span>Solo lo que ya cobré<br><small style="opacity:.7">Usa la fecha de cobro. Desmarcá para pasar todo lo completado.</small></span></label>'
+    +'<label class="cpx-row" style="justify-content:flex-start;gap:10px"><input type="checkbox" id="mb-g" style="width:22px;height:22px;margin:0"><span>Incluir también los costos (como gastos)<br><small style="opacity:.7">Mano de obra + gastos + ácido de cada trabajo, en negativo. Dejalo apagado si ya cargás tus gastos en Mobills.</small></span></label>'
+    +'<div id="mb-cg" style="display:none"><label style="font-size:12px;font-weight:700">Categoría de gastos</label><input class="cpx-in" id="mb-cgi" value="'+(cfg.catGas||'').replace(/"/g,'&quot;')+'"></div>'
+    +'<button class="cpx-btn" id="mb-go" style="width:100%;margin-top:8px">⬇ Descargar para Mobills</button><div id="mb-st" style="font-size:12px;opacity:.85;margin-top:8px;text-align:center"></div>');
+  sh.querySelector('#mb-g').onchange=e=>{ sh.querySelector('#mb-cg').style.display=e.target.checked?'block':'none'; };
+  async function traer(from,to){
+    const out=[];
+    for(let p=0;p<60;p++){
+      const {data,error}=await sb.from('trabajos').select('*,asignaciones(user_id),clientes(*)').gte('fecha',from).lte('fecha',to).order('fecha').order('id').range(p*1000,p*1000+999);
+      if(error) throw error; out.push(...(data||[])); if(!data||data.length<1000) break;
+    }
+    try{ await cpPx(out,'t'); }catch(_){}
+    const por={}; out.forEach(t=>{ (por[t.fecha]=por[t.fecha]||[]).push(t); });
+    Object.keys(por).forEach(k=>_mergeTrabajosIntoSchedule(k,por[k]));
+    return out.length;
+  }
+  sh.querySelector('#mb-go').onclick=async()=>{
+    const from=sh.querySelector('#mb-d').value, to=sh.querySelector('#mb-h').value, st=sh.querySelector('#mb-st'), btn=sh.querySelector('#mb-go');
+    if(!from||!to||from>to){ toast('⚠ Revisá las fechas'); return; }
+    const opt={cuenta:sh.querySelector('#mb-c').value.trim(),catIng:sh.querySelector('#mb-ci').value.trim(),catGas:sh.querySelector('#mb-cgi').value.trim(),soloCobrado:sh.querySelector('#mb-sc').checked,gastos:sh.querySelector('#mb-g').checked};
+    if(!opt.cuenta){ st.textContent='⚠ Escribí el nombre de la cuenta de Mobills (si no coincide, Mobills no la reconoce)'; return; }
+    cfgSet({cuenta:opt.cuenta,catIng:opt.catIng,catGas:opt.catGas});
+    btn.disabled=true; st.textContent='Trayendo los datos…'; let aviso='';
+    // un cobro puede tener fecha posterior a la visita: se traen también las visitas de los 120 días anteriores
+    const desdeFetch=(()=>{ const d=new Date(+from.slice(0,4),+from.slice(5,7)-1,+from.slice(8,10)); d.setDate(d.getDate()-120); return dk(d); })();
+    try{ if(navigator.onLine) await traer(desdeFetch,to); else aviso='Sin conexión: se usa lo guardado en este teléfono. '; }catch(e){ aviso='⚠ No se pudo traer todo de la nube: se usa lo guardado en este teléfono. '; }
+    try{
+      const r=cpxMobillsRows(from,to,opt);
+      if(!r.rows.length){ st.innerHTML=aviso+'⚠ No hay movimientos en ese período'+(r.sinCobrar?' ('+r.sinCobrar+' trabajos completados sin cobrar: desmarcá "Solo lo que ya cobré" para incluirlos)':'')+'.'; btn.disabled=false; return; }
+      const blob=cpxXlsxBuild([{name:'Transacciones',cols:['FECHA','DESCRIPCIÓN','VALOR','CUENTA','CATEGORÍA'],rows:r.rows,widths:[12,40,12,18,18]}]), fname='Mobills-CleanPools-'+from+'_a_'+to+'.xlsx';
+      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=fname; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },60000);
+      st.innerHTML=aviso+'✅ <b>'+r.nIng+'</b> ingresos ('+money(r.tIng)+')'+(opt.gastos?' · <b>'+r.nGas+'</b> gastos ('+money(r.tGas)+')':'')+(r.sinCobrar?'<br>'+r.sinCobrar+' completados sin cobrar quedaron afuera.':'')+'<br><small>Importalo en Mobills y revisá antes de confirmar.</small>';
+      try{ const f=new File([blob],fname,{type:blob.type}); if(navigator.canShare&&navigator.canShare({files:[f]})&&!sh.querySelector('#mb-sh')){ const b2=document.createElement('button'); b2.className='cpx-btn g'; b2.id='mb-sh'; b2.style.cssText='width:100%;margin-top:8px'; b2.textContent='📤 Compartir / guardar en…'; b2.onclick=()=>navigator.share({files:[f],title:fname}).catch(()=>{}); st.after(b2); } }catch(_){}
+    }catch(e){ console.warn('[mobills]',e); st.textContent='⚠ No se pudo generar: '+(e.message||e); }
+    btn.disabled=false;
+  };
+};
+const _menu=window.showUserMenu;
+if(typeof _menu==='function') window.showUserMenu=function(){
+  const r=_menu.apply(this,arguments);
+  try{ if(admin()){ const sh=document.querySelector('.cpx-sh'); if(sh){ const last=sh.lastElementChild, d=document.createElement('div'); d.className='cpx-row'; d.innerHTML='<span>💰 Exportar a Mobills</span><button class="cpx-btn g" onclick="cpxCloseSheet();cpxMobills()">Abrir</button>'; sh.insertBefore(d,last); } } }catch(e){}
+  return r;
+};
+})();
+
+</script>
 </body>
 </html>
