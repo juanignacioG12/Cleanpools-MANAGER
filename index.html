@@ -12088,6 +12088,31 @@ if(typeof _menu==='function') window.showUserMenu=function(){
   return r;
 };
 })();
+/* ═══ Barra de exportación bien visible arriba de Finanzas (solo admin) ═══ */
+(function(){
+'use strict';
+const admin=()=>{try{return isAdminUser()}catch(e){return false}};
+function barra(){
+  const pg=document.getElementById('pg-finanzas'); if(!pg) return null;
+  let b=document.getElementById('cpx-fin-exp');
+  if(!b){
+    b=document.createElement('div'); b.id='cpx-fin-exp';
+    b.style.cssText='display:none;gap:8px;padding:10px 16px 4px;align-items:stretch';
+    b.innerHTML='<button type="button" id="cpx-fe-mb" style="flex:2;padding:11px 10px;border:0;border-radius:12px;font-weight:800;font-size:14px;background:var(--accent,#1aa3a3);color:#fff;cursor:pointer">💰 Exportar a Mobills</button>'
+      +'<button type="button" id="cpx-fe-xl" style="flex:1;padding:11px 8px;border:1px solid var(--border);border-radius:12px;font-weight:700;font-size:13px;background:var(--card,transparent);color:inherit;cursor:pointer">📊 Excel</button>'
+      +'<button type="button" id="cpx-fe-cb" style="flex:1;padding:11px 8px;border:1px solid var(--border);border-radius:12px;font-weight:700;font-size:13px;background:var(--card,transparent);color:inherit;cursor:pointer">💵 Cobros</button>';
+    pg.insertBefore(b,pg.firstChild);
+    b.querySelector('#cpx-fe-mb').onclick=()=>window.cpxMobills&&cpxMobills();
+    b.querySelector('#cpx-fe-xl').onclick=()=>window.cpxExcel&&cpxExcel();
+    b.querySelector('#cpx-fe-cb').onclick=()=>window.cpxCobros&&cpxCobros();
+  }
+  b.style.display=admin()?'flex':'none';
+  return b;
+}
+const _rf=window.renderFinanzas;
+if(typeof _rf==='function') window.renderFinanzas=function(){ const r=_rf.apply(this,arguments); try{ barra(); }catch(e){} return r; };
+try{ barra(); }catch(e){}
+})();
 
 </script>
 <script id="mejoras20">
