@@ -2045,6 +2045,13 @@ function esc(v){
 }
 // Plan Plus (químicos incluidos): siempre se muestra en dorado
 function cpIsPlus(c){ return !!(c&&c.plan&&c.plan.plus); }
+function cpIsVecino(c){ return !!(c&&c.plan&&c.plan.mantFijo&&c.plan.mantFijo.vecino); }
+// mantenimiento de un cliente vecino (se hace solo, una persona): color verde propio
+function cpVecJob(j,c){ try{ return cpIsVecino(c)&&(j&&j.tipo!=='puntual')&&infTipo(j,c)==='mant'; }catch(e){ return false; } }
+function cpVecTag(j,c){ return cpVecJob(j,c)?'<span class="vec-tag">🏘 VECINO</span>':''; }
+// los que se hacen entre las dos personas a la vez (🤝): violeta
+function cpJuntoJob(j,key){ const m=routeJuntos[key]; if(!m||!j) return false; const id=String(j.clientId); return m[id]!=null||Object.keys(m).some(f=>String(m[f])===id); }
+function cpJuntoTag(j,key){ return cpJuntoJob(j,key)?'<span class="jun-tag">🤝 JUNTOS</span>':''; }
 function cpPlusCls(c){ return cpIsPlus(c)?' plus-gold':''; }
 function cpPlusTag(c){ return cpIsPlus(c)?'<span class="plus-tag">★ PLUS</span>':''; }
 // ── Recorrido del cliente: "cómo empezó" es la única fuente de verdad de qué servicio tiene ──
@@ -2948,7 +2955,23 @@ function applyManualOrder(jobs){
     .sort((a,b)=>(pos(a.k,a.l)-pos(b.k,b.l)) || (a.i-b.i)).map(x=>x.j);
 }
 // Se llama al soltar una tarjeta: orderedJobs = trabajos visibles en el nuevo orden
+// si se arrastró a uno de los que van JUNTOS, el compañero lo acompaña (quedan pegados en el lugar nuevo)
+function cpJuntosEnOrden(arr){
+  const m=routeJuntos[routeDate]; if(!m||!Object.keys(m).length||arr.length<2) return arr;
+  const old=[_recorridoJobs,_cpListJobs].find(o=>o&&o.length===arr.length&&arr.every(j=>o.some(x=>String(x.clientId)===String(j.clientId))))||arr;
+  const oi=id=>old.findIndex(x=>String(x.clientId)===String(id));
+  let out=arr.slice();
+  Object.keys(m).forEach(f=>{
+    const l=m[f], i=()=>out.findIndex(x=>String(x.clientId)===String(f)), k=()=>out.findIndex(x=>String(x.clientId)===String(l));
+    const fi=i(), li=k(); if(fi<0||li<0||fi===li+1) return;
+    const dF=Math.abs(fi-oi(f)), dL=Math.abs(li-oi(l));
+    if(dF>=dL){ const [x]=out.splice(li,1); out.splice(i(),0,x); }          // arrastraste al seguidor: el líder va justo antes
+    else { const [x]=out.splice(fi,1); out.splice(k()+1,0,x); }              // arrastraste al líder: el seguidor va justo después
+  });
+  return out;
+}
 function commitManualOrder(orderedJobs){
+  orderedJobs=cpJuntosEnOrden(orderedJobs);
   const all=jobsFor(routeDate);
   const allKeys=jobKeys(all);
   const keyOfIdx=new Map(all.map((j,i)=>[j.idx,allKeys[i]]));
@@ -3697,11 +3720,11 @@ function generarRecorrido(quiet){
       ? legKm(basePt,[cl.lat,cl.lng]).toFixed(1)+' km desde base'
       : (isF?'🤝 junto al anterior':j._dist.toFixed(1)+' km del anterior');
     return `
-      <div class="recorrido-stop selected">
+      <div class="recorrido-stop selected${cpVecJob(j,cl)?' is-vec':''}${(isF||isL)?' is-jun':''}">
         <div class="drag-h" title="Mantené y arrastrá para reordenar">⋮⋮</div>
         <div class="rs-num">${i+1}</div>
         <div class="rs-info">
-          <div class="rs-name${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)}</div>
+          <div class="rs-name${cpPlusCls(cl)}">${esc(cl.n)}${cpPlusTag(cl)}${cpVecTag(j,cl)}${(isF||isL)?'<span class="jun-tag">🤝 JUNTOS</span>':''}</div>
           <div class="rs-detail">${cl.address||cl.zone} · <b style="color:var(--text)">llega ${_hm(etasR[i])}</b>${(isF||isL)?' <b style="color:var(--c6,#7bbde8)">🤝 '+(isF?'con '+esc(_recorridoJobs[i-1].client.n):'con '+esc(_recorridoJobs[i+1].client.n))+'</b>':''} · ${durChip(cl,j)} · ${cpJobSvc(j,cl)}</div>
           ${st?`<div class="rs-wa${st.w?' warn':''}">${st.t}</div>`:''}
           <div class="rs-acts"><span class="rs-chip" role="button" onclick="event.stopPropagation();cpxCamino(${i})" aria-label="Avisar que voy en camino" title="Avisar que voy en camino">🚐</span><a class="rs-chip" href="https://www.google.com/maps/dir/?api=1&destination=${cl.lat},${cl.lng}&travelmode=driving" target="_blank" rel="noopener" onclick="event.stopPropagation()" aria-label="Navegar hasta acá" title="Navegar hasta acá">🧭</a></div>
@@ -3945,11 +3968,11 @@ function renderAgendaListPaint(key){
   el.innerHTML=jobs.map(j=>{
     const c=j.client;
     return `
-    <div class="jcard ${j.status==='done'?'jdone':''}" ${currentUser?.rol==='empleado'?'style="cursor:default"':`style="cursor:pointer" onclick="toggleWork('${key}',${j.idx},'${j.supabase_id||''}')" title="Tocar para marcar como completado"`}>
+    <div class="jcard ${j.status==='done'?'jdone':''}${cpVecJob(j,c)?' is-vec':''}${cpJuntoJob(j,key)?' is-jun':''}" ${currentUser?.rol==='empleado'?'style="cursor:default"':`style="cursor:pointer" onclick="toggleWork('${key}',${j.idx},'${j.supabase_id||''}')" title="Tocar para marcar como completado"`}>
       <div class="jcard-top">
         <div>
           <div class="jcard-time">${j.time||'--:--'} ${j.status==='done'?'✓':''}</div>
-          <div class="jcard-name${cpPlusCls(c)}">${esc(c.n)}${cpPlusTag(c)}</div>
+          <div class="jcard-name${cpPlusCls(c)}">${esc(c.n)}${cpPlusTag(c)}${cpVecTag(j,c)}${cpJuntoTag(j,key)}</div>
           <div class="jcard-svc">${cpJobSvc(j,c)} · <span class="cp-px" style="color:var(--green);font-weight:700">$${((j.price??c.price)/1000).toFixed(0)}K</span></div>
           ${c.address?`<div class="jcard-addr">📍 ${c.address}</div>`:''}
           ${j.notes?`<div class="jcard-notes">📝 ${j.notes}</div>`:''}
@@ -4134,6 +4157,32 @@ function asReschedule(){
 }
 // Días reservados (los carga y pinta mejoras15): no se puede agendar ni mover tareas ahí
 function cpDiaRes(k){ return !!(window.cpxDiasRes&&window.cpxDiasRes[k]!==undefined); }
+// Los clientes que van JUNTOS (mismo horario, dos personas) se mueven como uno solo: al cambiar de día uno, viaja el otro y la unión se mantiene
+function cpMoverCompanias(e,oldDate,newDate,newTime){
+  const out=[]; try{
+    const m=routeJuntos[oldDate]; if(!m||oldDate===newDate) return out;
+    const id=String(e.clientId), ids=new Set();
+    if(m[id]!=null) ids.add(String(m[id]));
+    Object.keys(m).forEach(f=>{ if(String(m[f])===id) ids.add(String(f)); });
+    if(!ids.size) return out;
+    (schedule[oldDate]||[]).slice().forEach(p=>{
+      if(p===e||!ids.has(String(p.clientId))||p.status==='done') return;
+      const i=schedule[oldDate].indexOf(p); if(i<0) return;
+      schedule[oldDate].splice(i,1); p.time=newTime; (schedule[newDate]=schedule[newDate]||[]).push(p);
+      if(p.supabase_id){ _borrandoAhora.add(p.supabase_id); if(window.cpxMovedReg) cpxMovedReg(p,oldDate,newDate,newTime); }
+      out.push(p);
+    });
+    if(out.length){
+      const movedIds=new Set([id,...out.map(p=>String(p.clientId))]);
+      const nm=(routeJuntos[newDate]=routeJuntos[newDate]||{});
+      Object.keys(m).forEach(f=>{ if(movedIds.has(String(f))&&movedIds.has(String(m[f]))){ nm[f]=m[f]; delete m[f]; } });
+      if(!Object.keys(m).length) delete routeJuntos[oldDate];
+      saveRouteJuntos(); try{ rtPushDay(oldDate,['juntos']); rtPushDay(newDate,['juntos']); }catch(_){}
+      try{ delete manualOrders[oldDate]; delete manualOrders[newDate]; saveManualOrders(); }catch(_){}
+    }
+  }catch(err){ console.warn('[juntos]',err); }
+  return out;
+}
 function saveResched(){
   if(!asCtx)return;
   const newDate=document.getElementById('rs-date').value;
@@ -4145,6 +4194,7 @@ function saveResched(){
   e.time=newTime;
   if(!schedule[newDate]) schedule[newDate]=[];
   schedule[newDate].push(e);
+  const _par=cpMoverCompanias(e,oldDate,newDate,newTime);   // los que van JUNTOS con este se mueven con él
   // ⚠ Igual que al borrar: mientras el cambio de fecha viaja hacia
   // Supabase, ninguna sincronización en curso puede resucitar esta tarea
   // en la fecha VIEJA (donde Supabase todavía la reporta, hasta que se
@@ -4162,7 +4212,12 @@ function saveResched(){
   }
   renderCalendar();
   renderToday();
-  toast('✓ Reprogramado');
+  toast(_par.length?'✓ Reprogramado junto con '+_par.map(p=>(getClientById(p.clientId)||{}).n||'?').join(', '):'✓ Reprogramado');
+  _par.forEach(p=>{ if(!p.supabase_id) return;
+    sb.from('trabajos').update({fecha:newDate,hora_inicio:newTime}).eq('id',p.supabase_id)
+      .then(({error})=>{ if(error) queueSync('reschedule',{supabaseId:p.supabase_id,newDate,newTime}); })
+      .catch(()=>queueSync('reschedule',{supabaseId:p.supabase_id,newDate,newTime}))
+      .finally(()=>{ setTimeout(()=>_borrandoAhora.delete(p.supabase_id),30000); }); });
   if(e.supabase_id){
     sb.from('trabajos').update({fecha:newDate,hora_inicio:newTime}).eq('id',e.supabase_id)
       .then(({error})=>{ if(error) queueSync('reschedule',{supabaseId:e.supabase_id,newDate,newTime}); })
@@ -4206,6 +4261,7 @@ async function cpSwapDo(){
   moves.forEach(({e,from,to})=>{ const i=(schedule[from]||[]).indexOf(e); if(i>-1) schedule[from].splice(i,1); });
   moves.forEach(({e,to})=>{ (schedule[to]=schedule[to]||[]).push(e); if(e.supabase_id) _borrandoAhora.add(e.supabase_id); });
   if(document.getElementById('sw-perm')?.checked&&window.cpSetDow){ moves.forEach(({e,to})=>cpSetDow(e.clientId,new Date(to+'T12:00:00').getDay())); }
+  try{ const A=routeJuntos[a], B=routeJuntos[b]; delete routeJuntos[a]; delete routeJuntos[b]; if(A) routeJuntos[b]=A; if(B) routeJuntos[a]=B; saveRouteJuntos(); rtPushDay(a,['juntos']); rtPushDay(b,['juntos']); }catch(_){}
   dbSave(); closeModal('swapday');
   if(typeof cpRepaintJobs==='function') cpRepaintJobs(selectedDate||a);
   renderCalendar(); renderToday(); if(selectedDate) renderAgendaListPaint(selectedDate);
@@ -8977,6 +9033,10 @@ const CFG_KEY='cp_aa_cfg_v1';
 const st=document.createElement('style');
 st.textContent=`
 .plus-gold{color:#D9A514!important}
+.vec-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:9px;font-weight:800;letter-spacing:.3px;color:#fff;background:#2BB673}
+.jun-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:9px;font-weight:800;letter-spacing:.3px;color:#fff;background:#8E6BD8}
+.jcard.is-vec,.recorrido-stop.is-vec{border-left:4px solid #2BB673!important}
+.jcard.is-jun,.recorrido-stop.is-jun{border-right:4px solid #8E6BD8!important}
 .origen-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:9px;font-weight:700;color:var(--text2);border:1px solid var(--border);vertical-align:middle}
 .plus-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:9px;font-weight:800;letter-spacing:.3px;color:#3a2a00;background:linear-gradient(135deg,#F6D365,#D4A017);vertical-align:middle}
 .aa-chips{display:flex;gap:6px;flex-wrap:wrap}
@@ -11491,6 +11551,7 @@ const K='cpx_moved_v1', MAXH=24*36e5;
 let moved={}; try{ moved=JSON.parse(localStorage.getItem(K)||'{}')||{}; }catch(e){ moved={}; }
 const save=()=>{ try{ localStorage.setItem(K,JSON.stringify(moved)); }catch(e){} };
 const clone=o=>JSON.parse(JSON.stringify(o));
+window.cpxMovedReg=function(e,from,nd,nt){ try{ if(e&&e.supabase_id){ moved[e.supabase_id]={date:nd,time:nt,from,ts:Date.now(),e:clone(e)}; save(); } }catch(_){} };
 // 1) registrar cada reprogramación apenas se hace
 const _sr=window.saveResched;
 if(typeof _sr==='function') window.saveResched=function(){
